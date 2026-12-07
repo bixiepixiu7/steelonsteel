@@ -204,6 +204,7 @@
         .kb-btn-danger:hover { border-color: #ef4444; color: #f87171; }
         body.light-mode .kb-btn { background: #f1f5f9; border-color: #cbd5e1; color: #0f172a; }
         .kb-groups { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 540px), 1fr)); gap: 1.4rem 3rem; align-items: start; }
+        .kb-col { display: flex; flex-direction: column; gap: 1.4rem; min-width: 0; }
         .kb-group-title { font-family: 'Teko', sans-serif; font-size: 1.25rem; font-weight: 700; color: var(--accent-400); letter-spacing: .04em; border-bottom: 1px solid #1e293b; margin-bottom: .2rem; }
         body.light-mode .kb-group-title { color: var(--accent-500); border-bottom-color: #cbd5e1; }
         .kb-row { display: flex; align-items: center; justify-content: space-between; gap: .75rem; padding: .35rem 0; border-bottom: 1px solid rgba(100,116,139,.25); }
@@ -213,9 +214,9 @@
         .kb-warn { display: block; font-size: .68rem; font-weight: 700; color: #f87171; margin-top: .1rem; }
         body.light-mode .kb-warn, body.light-mode .kb-row.conflict .kb-name { color: #b91c1c; }
         .kb-slots { display: flex; gap: .4rem; align-items: center; flex-shrink: 0; }
-        .kb-key { min-width: 5.4rem; padding: .35rem .6rem; border-radius: .5rem; border: 1px solid #334155; background: #020617; color: #e2e8f0; font-size: .72rem; font-weight: 700; text-align: center; cursor: pointer; font-family: ui-monospace, monospace; }
+        .kb-key { min-width: 6.6rem; padding: .35rem .6rem; border-radius: .5rem; border: 1px solid #334155; background: #020617; color: #e2e8f0; font-size: .72rem; font-weight: 700; text-align: center; cursor: pointer; font-family: ui-monospace, monospace; }
         .kb-key:hover { border-color: var(--accent-500); }
-        .kb-key.unbound { color: #64748b; font-weight: 600; }
+        .kb-key.unbound { color: #64748b; font-weight: 600; font-size: .66rem; }
         .kb-key.listening { border-color: var(--accent-500); color: var(--accent-400); animation: kbPulse 1s ease-in-out infinite; }
         .kb-key.conflict { border-color: #ef4444; color: #fca5a5; background: rgba(127,29,29,.35); }
         body.light-mode .kb-key { background: #f1f5f9; border-color: #cbd5e1; color: #0f172a; }
@@ -224,6 +225,27 @@
         .kb-reset { width: 1.7rem; height: 1.7rem; border-radius: .45rem; border: 1px solid #334155; color: #94a3b8; font-size: .85rem; cursor: pointer; background: transparent; }
         .kb-reset:hover { color: var(--accent-400); border-color: var(--accent-500); }
         .kb-reset[disabled] { opacity: .25; cursor: default; }
+        /* the Manage Keybind pop-up */
+        .kbm-backdrop { position: fixed; inset: 0; z-index: 2000; background: rgba(2,6,23,.72); backdrop-filter: blur(3px); display: flex; align-items: center; justify-content: center; padding: 1rem; }
+        .kbm-card { width: min(27rem, 100%); background: #0f172a; border: 1px solid #334155; border-radius: 1rem; padding: 1.1rem 1.2rem 1rem; box-shadow: 0 20px 60px rgba(0,0,0,.6); color: #e2e8f0; display: flex; flex-direction: column; gap: .8rem; }
+        .kbm-title { font-family: 'Teko', sans-serif; font-size: 1.7rem; font-weight: 700; line-height: 1.05; color: var(--accent-400); letter-spacing: .03em; }
+        .kbm-sub { font-size: .7rem; color: #94a3b8; margin-top: .15rem; }
+        .kbm-label { font-size: .68rem; font-weight: 800; letter-spacing: .08em; color: #94a3b8; }
+        .kbm-row { display: flex; align-items: center; justify-content: space-between; gap: .6rem; padding: .45rem .6rem; border: 1px solid #334155; border-radius: .6rem; background: #020617; }
+        .kbm-row.conflict { border-color: #ef4444; }
+        .kbm-chip { cursor: default; min-width: 5rem; display: inline-block; }
+        .kbm-btns { display: flex; gap: .4rem; }
+        .kbm-none { font-size: .76rem; color: #94a3b8; padding: .55rem .6rem; border: 1px dashed #334155; border-radius: .6rem; text-align: center; }
+        .kbm-warn { font-size: .68rem; font-weight: 700; color: #f87171; margin-top: -.45rem; padding-left: .3rem; }
+        .kbm-note { font-size: .68rem; color: #94a3b8; }
+        .kbm-foot { display: flex; justify-content: space-between; align-items: center; gap: .6rem; border-top: 1px solid #1e293b; padding-top: .75rem; }
+        .kbm-capture { border: 2px dashed var(--accent-500); border-radius: .8rem; padding: 1.6rem 1rem; text-align: center; font-size: .9rem; font-weight: 800; color: var(--accent-400); animation: kbPulse 1s ease-in-out infinite; }
+        .kbm-capture small { display: block; margin-top: .45rem; font-size: .7rem; font-weight: 600; color: #94a3b8; }
+        .kb-btn[disabled] { opacity: .35; cursor: default; pointer-events: none; }
+        body.light-mode .kbm-card { background: #fff; border-color: #cbd5e1; color: #0f172a; }
+        body.light-mode .kbm-row { background: #f1f5f9; border-color: #cbd5e1; }
+        body.light-mode .kbm-none { border-color: #cbd5e1; }
+        body.light-mode .kbm-foot { border-top-color: #e2e8f0; }
         .kb-fixed { font-size: .72rem; font-weight: 700; color: #64748b; }
         .kb-banner { border: 1px solid #ef4444; background: rgba(127,29,29,.35); color: #fca5a5; border-radius: .75rem; padding: .7rem 1rem; font-size: .78rem; }
         .kb-banner b { color: #fecaca; }
@@ -557,11 +579,15 @@
                     <div id="settings-card-keybinds" class="bg-slate-900 border border-slate-800 p-5 rounded-2xl flex flex-col gap-4">
                         <div class="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-2">
                             <span class="font-teko text-2xl font-bold text-accent-400 uppercase">KEYBINDS &amp; CONTROLS</span>
-                            <span class="kb-help">Click a key box, then press any key or mouse button. <b>Esc</b> cancels, <b>Backspace</b> clears the slot. Every action has two slots.</span>
+                            <span class="kb-help">Click a key box to <b>manage</b> it: rebind it, unbind it, add a second key for the same action, or reset it. Every action has two slots.</span>
                             <button class="kb-btn" onclick="resetAllKeybinds()">Reset all to default</button>
                         </div>
                         <div id="keybind-conflicts" class="kb-banner" style="display:none"></div>
                         <div id="keybind-list"></div>
+                        <div class="flex flex-wrap items-center justify-between gap-3 border-t border-slate-800 pt-3">
+                            <span class="kb-help">This puts every action back on its default key(s).</span>
+                            <button class="kb-btn kb-btn-danger" onclick="resetAllKeybinds()">Reset all keybinds to default</button>
+                        </div>
                     </div>
                     </div>
 
@@ -9503,8 +9529,10 @@
             }
             if (badge) { badge.style.display = nConf ? '' : 'none'; badge.textContent = '\u26A0 ' + nConf; }
             const def = defaultBinds();
-            let html = '<div class="kb-groups">';
-            for (const g of KEY_GROUPS) {
+            // Two independent columns, each group going into whichever column is shorter so far: a shared grid would make every row as tall as its
+            // longest group and leave big empty gaps (e.g. under Driving, next to the long Gunnery list)
+            const groupHtml = (g) => {
+                let html = '';
                 html += '<div><div class="kb-group-title">' + g.toUpperCase() + '</div>';
                 if (g === 'Gunnery') html += '<div class="kb-row"><span class="kb-name">Aim Gun Turret</span><span class="kb-fixed">Mouse Cursor (fixed)</span></div>';
                 for (const a of KEY_ACTIONS.filter(x => x.g === g)) {
@@ -9515,16 +9543,25 @@
                     for (let s = 0; s < 2; s++) {
                         const on = kbListening && kbListening.id === a.id && kbListening.slot === s, tok = b[s];
                         const cls = 'kb-key' + (on ? ' listening' : '') + (!tok && !on ? ' unbound' : '') + (tok && mine.indexOf(tok) >= 0 ? ' conflict' : '');
-                        html += '<button class="' + cls + '" data-kb-action="' + a.id + '" data-kb-slot="' + s + '">' + (on ? 'Press a key\u2026' : tokenLabel(tok)) + '</button>';
+                        html += '<button class="' + cls + '" data-kb-action="' + a.id + '" data-kb-slot="' + s + '">' + (on ? 'Press a key\u2026' : (tok ? tokenLabel(tok) : 'Manage Keybind')) + '</button>';
                     }
                     const isDef = b[0] === def[a.id][0] && b[1] === def[a.id][1];
                     html += '<button class="kb-reset" data-kb-reset="' + a.id + '" title="Reset to default"' + (isDef ? ' disabled' : '') + '>\u21BA</button></div></div>';
                 }
                 html += '</div>';
-            }
-            host.innerHTML = html + '</div>';
+                return html;
+            };
+            const size = g => KEY_ACTIONS.filter(x => x.g === g).length + (g === 'Gunnery' ? 1 : 0) + 1.5, cols = [[], []], hts = [0, 0];
+            for (const g of KEY_GROUPS) { const c = hts[1] < hts[0] ? 1 : 0; cols[c].push(g); hts[c] += size(g); }
+            host.innerHTML = '<div class="kb-groups">' + cols.map(c => '<div class="kb-col">' + c.map(groupHtml).join('') + '</div>').join('') + '</div>';
         }
-        function kbStopListening() { if (kbListening) { kbListening = null; renderKeybindUI(); } }
+        // Clicking any key box opens the MANAGE KEYBIND window for that action (kbModal = its id): rebind a key, unbind it entirely, add a second
+        // key for the same action, or reset the action to its default. While a key is being captured, kbListening = { id, slot, mode: 'rebind' | 'add' }.
+        let kbModal = null;
+        function kbSave() { rebuildTokenMap(); persistKeybinds(); renderKeybindUI(); renderKbModal(); updateKeyHints(); }
+        function kbStopListening() { if (kbListening) { kbListening = null; renderKeybindUI(); renderKbModal(); } }
+        function openKbModal(id) { if (!KEY_ACTION_BY_ID[id]) return; kbListening = null; kbModal = id; renderKeybindUI(); renderKbModal(); }
+        function closeKbModal() { kbListening = null; kbModal = null; renderKeybindUI(); renderKbModal(); }
         function kbCommit(tok) {
             const L = kbListening;
             if (!L) return;
@@ -9532,37 +9569,97 @@
             const b = keybinds[L.id];
             if (tok && b[1 - L.slot] === tok) b[1 - L.slot] = null;   // the same key twice on one action just moves it
             b[L.slot] = tok;
-            rebuildTokenMap(); persistKeybinds(); renderKeybindUI(); updateKeyHints();
+            kbSave();
         }
-        function resetAllKeybinds() { kbListening = null; keybinds = defaultBinds(); rebuildTokenMap(); persistKeybinds(); renderKeybindUI(); updateKeyHints(); }
+        function kbModalAction(act) {   // what the window's buttons do ("rebind:0", "unbind:1", "add", "reset", "cancel", "close")
+            if (!kbModal) return;
+            const id = kbModal, b = keybinds[id], [name, arg] = act.split(':'), slot = parseInt(arg, 10);
+            if (name === 'rebind' && (slot === 0 || slot === 1)) { kbListening = { id, slot, mode: 'rebind' }; renderKeybindUI(); renderKbModal(); }
+            else if (name === 'add') { const free = b[0] ? (b[1] ? -1 : 1) : 0; if (free >= 0) { kbListening = { id, slot: free, mode: 'add' }; renderKeybindUI(); renderKbModal(); } }
+            else if (name === 'unbind' && (slot === 0 || slot === 1)) { b[slot] = null; kbListening = null; kbSave(); }
+            else if (name === 'reset') { keybinds[id] = defaultBinds()[id]; kbListening = null; kbSave(); }
+            else if (name === 'cancel') kbStopListening();
+            else if (name === 'close') closeKbModal();
+        }
+        function kbModalHtml() {
+            const a = KEY_ACTION_BY_ID[kbModal];
+            if (!a) return '';
+            const b = keybinds[a.id], def = defaultBinds()[a.id], conf = kbConflicts();
+            const names = ids => ids.map(i => KEY_ACTION_BY_ID[i].label.replace(/ \(.*\)$/, '')).join(', ');
+            let html = '<div class="kbm-card" role="dialog" aria-modal="true"><div><div class="kbm-title">' + a.label.replace(/ \(.*\)$/, '') + '</div><div class="kbm-sub">Manage keybind \u00B7 ' + a.g + '</div></div>';
+            if (kbListening && kbListening.id === a.id) {
+                html += '<div id="kb-capture" class="kbm-capture">Press a key or click a mouse button<small>Esc cancels' + (kbListening.mode === 'rebind' ? ' \u00B7 Backspace unbinds it' : '') + '</small></div>'
+                    + '<div class="kbm-foot"><span class="kbm-note">' + (kbListening.mode === 'add' ? 'Adding a second key' : 'Rebinding ' + tokenLabel(b[kbListening.slot])) + '</span><button class="kb-btn" data-kbm="cancel">Cancel</button></div></div>';
+                return html;
+            }
+            html += '<div class="kbm-label">CURRENT BINDS</div>';
+            let n = 0;
+            for (let s = 0; s < 2; s++) {
+                const tok = b[s];
+                if (!tok) continue;
+                n++;
+                const others = (conf[tok] || []).filter(i => i !== a.id);
+                html += '<div class="kbm-row' + (others.length ? ' conflict' : '') + '"><span class="kb-key kbm-chip">' + tokenLabel(tok) + '</span><span class="kbm-btns">'
+                    + '<button class="kb-btn" data-kbm="rebind:' + s + '">Rebind</button><button class="kb-btn kb-btn-danger" data-kbm="unbind:' + s + '">Unbind</button></span></div>';
+                if (others.length) html += '<div class="kbm-warn">\u26A0 ' + tokenLabel(tok) + ' is also used by: ' + names(others) + '</div>';
+            }
+            if (!n) html += '<div class="kbm-none">No key is bound to this action.</div>';
+            const full = !!(b[0] && b[1]);
+            html += '<button class="kb-btn" data-kbm="add"' + (full ? ' disabled' : '') + '>+ Add new bind' + (n ? ' (second key)' : '') + '</button>';
+            if (full) html += '<div class="kbm-note">Both slots are in use. Rebind or unbind one to change it.</div>';
+            const isDef = b[0] === def[0] && b[1] === def[1];
+            html += '<div class="kbm-foot"><button class="kb-btn" data-kbm="reset"' + (isDef ? ' disabled' : '') + '>Reset to default (' + (def.filter(Boolean).map(tokenLabel).join(' / ') || 'none') + ')</button>'
+                + '<button class="kb-btn" data-kbm="close">Done</button></div></div>';
+            return html;
+        }
+        function renderKbModal() {
+            let host = document.getElementById('kb-modal');
+            if (!kbModal) { if (host) { host.style.display = 'none'; host.innerHTML = ''; } return; }
+            if (!host) { host = document.createElement('div'); host.id = 'kb-modal'; host.className = 'kbm-backdrop'; document.body.appendChild(host); }
+            host.style.display = '';
+            host.innerHTML = kbModalHtml();
+        }
+        function resetAllKeybinds() { kbListening = null; kbModal = null; keybinds = defaultBinds(); kbSave(); }
         document.addEventListener('click', (e) => {
+            if (performance.now() - kbBindAt < 400) return;   // that click only finished a mouse-button binding
+            const modal = document.getElementById('kb-modal');
+            if (kbModal && modal && modal.contains(e.target)) {
+                const btn = e.target.closest('[data-kbm]');
+                if (btn && !btn.disabled) kbModalAction(btn.dataset.kbm);
+                else if (e.target === modal && !kbListening) closeKbModal();   // the dark area around the window
+                return;
+            }
             const host = document.getElementById('keybind-list');
             if (!host || !host.contains(e.target)) return;
-            if (performance.now() - kbBindAt < 400) return;   // that click only finished a mouse-button binding
             const reset = e.target.closest('[data-kb-reset]'), key = e.target.closest('[data-kb-slot]');
-            if (reset && !reset.disabled) { kbListening = null; keybinds[reset.dataset.kbReset] = defaultBinds()[reset.dataset.kbReset]; rebuildTokenMap(); persistKeybinds(); renderKeybindUI(); updateKeyHints(); }
-            else if (key) { kbListening = { id: key.dataset.kbAction, slot: parseInt(key.dataset.kbSlot, 10) }; renderKeybindUI(); }
+            if (reset && !reset.disabled) { kbListening = null; keybinds[reset.dataset.kbReset] = defaultBinds()[reset.dataset.kbReset]; kbSave(); }
+            else if (key) openKbModal(key.dataset.kbAction);
         });
-        // While a key box is listening these run first (capture phase) and keep the press away from the game
+        // While a key is being captured these run first (capture phase) and keep the press away from the game
         window.addEventListener('keydown', (e) => {
-            if (!kbListening) return;
+            if (!kbListening) {
+                if (kbModal && e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); closeKbModal(); }
+                return;
+            }
             e.preventDefault(); e.stopImmediatePropagation();
             if (e.repeat) return;
             const tok = tokenFromKey(e);
             if (tok === 'Escape') kbStopListening();
-            else if (tok === 'Backspace' || tok === 'Delete') kbCommit(null);
+            else if (tok === 'Backspace' || tok === 'Delete') { if (kbListening.mode === 'add') kbStopListening(); else kbCommit(null); }
             else if (tok) kbCommit(tok);
         }, true);
         window.addEventListener('keyup', (e) => { if (kbListening) e.stopImmediatePropagation(); }, true);
         window.addEventListener('mousedown', (e) => {
             if (!kbListening) return;
-            const pane = document.getElementById('settings-pane-keybinds');
-            if (!pane || !pane.contains(e.target)) { kbStopListening(); return; }   // clicking elsewhere just cancels
-            const other = e.target.closest('[data-kb-slot]');
-            if (e.target.closest('[data-kb-reset]') || (other && e.button === 0 && !(other.dataset.kbAction === kbListening.id && parseInt(other.dataset.kbSlot, 10) === kbListening.slot))) return;
-            e.preventDefault(); e.stopImmediatePropagation();
-            kbBindAt = performance.now();
-            kbCommit('Mouse' + e.button);
+            const cap = document.getElementById('kb-capture');
+            if (cap && cap.contains(e.target)) {   // any mouse button pressed on the capture box becomes the key
+                e.preventDefault(); e.stopImmediatePropagation();
+                kbBindAt = performance.now();
+                kbCommit('Mouse' + e.button);
+                return;
+            }
+            if (e.target.closest && e.target.closest('[data-kbm]')) return;   // the Cancel button
+            kbStopListening();                                                // clicking anywhere else just cancels
         }, true);
         window.addEventListener('contextmenu', (e) => { if (kbListening || performance.now() - kbBindAt < 500) e.preventDefault(); }, true);
 
