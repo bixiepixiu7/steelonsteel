@@ -2465,7 +2465,7 @@
             ctx.beginPath(); ctx.arc(tx(cx), ty(cy), CP_RADIUS_M * M2PX * sc, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
             if (!awaitingRespawn) return;
             const dot = (t, color) => { ctx.beginPath(); ctx.arc(tx(t.x), ty(t.y), 6, 0, Math.PI * 2); ctx.fillStyle = color; ctx.fill(); };
-            convoyTrucks.forEach(t => { ctx.fillStyle = t.destroyed ? '#6b7280' : currentMissionType === 'escort' ? UNIT.team : UNIT.enemy; ctx.fillRect(tx(t.x) - 5, ty(t.y) - 5, 10, 10); });
+            convoyTrucks.forEach(t => { if (t.destroyed) return; ctx.fillStyle = currentMissionType === 'escort' ? UNIT.team : UNIT.enemy; ctx.fillRect(tx(t.x) - 5, ty(t.y) - 5, 10, 10); });
             enemyTanks.forEach(e => { if (e.visible !== false) dot(e, UNIT.enemy); });
             aiAlliedTeam.forEach(a => dot(a, UNIT.team));
             aiSquadmates.forEach(a => dot(a, UNIT.platoon));
@@ -10596,9 +10596,9 @@
             });
 
             // Convoy trucks
-            // squares in your team colour when you escort them, the enemy colour when you defend; wrecks are grey
+            // squares in your team colour when you escort them, the enemy colour when you defend; destroyed trucks are not shown
             const truckColor = currentMissionType === 'escort' ? UNIT.team : UNIT.enemy;
-            convoyTrucks.forEach(t => { if (t.visible === false) return; ctx.fillStyle = t.destroyed ? '#6b7280' : truckColor; ctx.fillRect(tx(t.x) - 2.5 * dotScale, ty(t.y) - 2.5 * dotScale, 5 * dotScale, 5 * dotScale); });
+            convoyTrucks.forEach(t => { if (t.visible === false || t.destroyed) return; ctx.fillStyle = truckColor; ctx.fillRect(tx(t.x) - 2.5 * dotScale, ty(t.y) - 2.5 * dotScale, 5 * dotScale, 5 * dotScale); });
 
             // Tanks: simple round dots (red = enemies, blue = teammates, green = platoonmates, orange = player drawn last)
             const dot = (t, color, radius) => {
