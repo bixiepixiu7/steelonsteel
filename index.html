@@ -1209,13 +1209,13 @@
         const SPAWN_TO_CP1_ORIGINAL_M = 100 - ORIGINAL_ESCORT_FRONT_X_M; // old escort-spawn -> CP1 distance (109.5m)
         // The houses that were already on the map are anchored to where the first point used to be, so they have not moved
         const LAYOUT_X_M = ORIGINAL_ESCORT_FRONT_X_M + 3 * SPAWN_TO_CP1_ORIGINAL_M; // 319m
-        const MAP_MIN_X_M = LAYOUT_X_M - 800;                                       // left (west) border (unchanged)
-        const CONVOY_FRONT_X_M = MAP_MIN_X_M + 15 + 19 * (14.5 * OLD_M2PX / M2PX);  // x of the leading convoy trucks at the start
+        const MAP_MIN_X_M = 0;                                       // left (west) border (unchanged)
+        const CONVOY_FRONT_X_M = 50 + 19 * (14.5 * OLD_M2PX / M2PX);  // x of the leading convoy trucks at the start
         const POINT_FROM_CONVOY_M = 1000;
-        const CP1_X_M = CONVOY_FRONT_X_M + POINT_FROM_CONVOY_M;                     // the capture point
+        const CP1_X_M = 1050;                     // the capture point
         const DEFENDER_RESPAWN_M = 1000;    // defenders respawn this far right (east) of the point
         const ESCORT_BORDER_M = 400;        // the escorting team's right border, east of the point
-        const MAP_HALF_HEIGHT_M = 800;      // distance from the point (y = 0) to the top & bottom borders
+        const MAP_HALF_HEIGHT_M = 500;      // distance from the point (y = 0) to the top & bottom borders
         const cpRelX = (oldXm) => (LAYOUT_X_M + (oldXm - 100) * 4) * M2PX;
 
         const MAP_BOUNDS = {
@@ -1405,6 +1405,109 @@
             });
             return placed.map(h => ({ x: h.x * M2PX, y: h.y * M2PX, w: HOUSE_W * h.s, h: HOUSE_H * h.s, angle: h.a }));
         }
+
+        // ---------- THE MAP ----------  (metres; +y = south)
+        const NW = (() => {
+            const CX = 1050, CY = 200, P = v => v * M2PX;
+            const MAIN = [[0,0],[450,0],[450,CY],[CX,CY]], EAST = [[CX,CY],[CX+300,CY],[CX+300,CY+100],[CX+1000,CY+100]];
+            const SIDE = [[[250,0],[250,-120],[320,-170],[290,-260]],[[340,0],[340,110],[280,170],[300,270]],[[450,140],[450,320],[540,370]],[[800,CY],[800,30],[870,-50]],[[1520,300],[1520,150],[1610,100]],[[1800,300],[1800,420],[1890,450]]];
+            const wob = y => 18*Math.sin(y/110) + 9*Math.sin(y/41), river = y => 650 + wob(y) - wob(CY), FORDS = [-350,-100,400], RIVER_END = 515;
+            const smooth = u => { u = Math.max(0, Math.min(1, u)); return u*u*(3-2*u); }, WL = -.7, GW = 271, GH = 126;
+            let mask = null, drown = new Map(), warn = null;
+            const onBridge = (x, y) => x > 628 && x < 672 && Math.abs(y-CY) < 11.5;
+            const fordK = y => smooth((Math.min(...FORDS.map(f => Math.abs(y-f))) - 14) / 20);   // 0 = ford, 1 = deep
+            function ground(x, y) {
+                let roll = 0;
+                if (mask) { const gx = Math.max(0, Math.min(GW-1.001, x/8)), gy = Math.max(0, Math.min(GH-1.001, (y+500)/8)), i = gx|0, j = gy|0, u = gx-i, v = gy-j, at = (a, b) => mask[b*GW+a];
+                    roll = (at(i,j)*(1-u)+at(i+1,j)*u)*(1-v) + (at(i,j+1)*(1-u)+at(i+1,j+1)*u)*v; }
+                let h = roll * 2.8 * (1 + Math.sin(x/31)*Math.sin(y/37));
+                h += 6 * smooth(1 - Math.hypot(Math.max(0, Math.abs(x-CX)-125), Math.max(0, Math.abs(y-CY)-125)) / 26);
+                const yc = Math.max(-RIVER_END, Math.min(RIVER_END, y)), d = Math.hypot(x - river(yc), y - yc);   // beyond the ends this makes a half circle
+                if (d < 23) { const k = smooth((23-d)/17), bed = WL - .78 - fordK(y)*3.87; h = h*(1-k) + bed*k; }
+                return h;
+            }
+            function makeMask() {
+                mask = new Float32Array(GW*GH).fill(1);
+                const flat = (x, y, r0, r1) => { for (let j = Math.max(0, (y+500-r1)/8|0); j < Math.min(GH, (y+500+r1)/8+1); j++) for (let i = Math.max(0, (x-r1)/8|0); i < Math.min(GW, (x+r1)/8+1); i++) mask[j*GW+i] = Math.min(mask[j*GW+i], smooth((Math.hypot(i*8-x, j*8-500-y)-r0)/(r1-r0))); };
+                roads.forEach(r => r.forEach((p, n) => n%3 || flat(p.x, p.y, 16, 55)));
+                huts.forEach(h => flat(h.x/M2PX, h.y/M2PX, 16, 48));
+                for (let y = -500; y <= 500; y += 12) flat(river(y), y, 30, 66);
+                flat(100, 0, 140, 190); flat(CX, CY, 165, 200);
+            }
+            function drowning(dt, tanks) {
+                let mine = 0;
+                for (const t of tanks) {
+                    const x = t.x/M2PX, y = t.y/M2PX;
+                    // highest of the hull's rear, middle and nose: if even that deck is under water, the crew drowns at once
+                    const L = hullHW(t.spec), ex = Math.cos(t.angle || 0)*L, ey = Math.sin(t.angle || 0)*L;
+                    const high = Math.max(terrainH(t.x, t.y), terrainH(t.x+ex, t.y+ey), terrainH(t.x-ex, t.y-ey));
+                    if (WL - high >= R3D.armor.hullOf(t.spec).deck) { drown.delete(t); destroyTank(t); continue; }
+                    if (onBridge(x, y) || WL - ground(x, y) < 1.6) { drown.delete(t); continue; }   // lowest crew head (driver) is about 1.6 m up
+                    const v = (drown.get(t) || 0) + dt; drown.set(t, v);
+                    if (t === playerTank) mine = v;
+                    if (v >= 5) { drown.delete(t); destroyTank(t); }
+                }
+                if (!warn) { warn = document.createElement('div'); warn.style.cssText = 'position:fixed;top:22%;left:50%;transform:translateX(-50%);z-index:60;padding:10px 22px;background:#b91c1c;color:#fff;font:bold 20px sans-serif;border-radius:6px;pointer-events:none'; document.body.appendChild(warn); }
+                warn.style.display = mine && !playerTank.dead ? 'block' : 'none';
+                warn.textContent = 'Water is over the crew! Drowning in ' + Math.max(0, 5-mine).toFixed(1) + ' s';
+            }
+            const isFord = y => FORDS.some(f => Math.abs(y-f) < 16), BR = { x0: 628, x1: 672, hw: 11.5 };
+            const sample = (pts, step = 4) => { const r = buildRoute(pts.map(q => ({ x: q[0], y: q[1] })), 30), out = []; for (let d = 0; d < r.total; d += step) out.push(routePoint(r, d)); out.push(routePoint(r, r.total)); return out; };
+            const halfW = p => Math.abs(p.y-CY) < 2 && p.x < CX ? 8 + 3.5*Math.max(0, Math.min(1, 1-(Math.abs(p.x-650)-25)/170)) : 8;
+            let roads, huts = [], walls = [], stones = [];
+            function build() {
+                mask = null; drown = new Map(); roads = [MAIN, EAST, ...SIDE].map(r => sample(r)); huts = []; walls = []; stones = [];
+                const add = (x, y, dx, dy, w = 12, h = 9) => huts.push({ x: P(x), y: P(y), w: P(w), h: P(h), angle: Math.atan2(-dx, dy) });
+                add(CX, CY, -1, 0, 30, 21);
+                for (const [nx, ny] of [[0,-1],[0,1],[1,0],[-1,0]]) {
+                    for (let t = 19; t < 96; t += 19) for (const u of [-t, t]) add(CX + nx*109 - ny*u, CY + ny*109 + nx*u, -nx, -ny, 12 + Math.random()*4, 9 + Math.random()*3);
+                    for (let u = -116; u <= 116; u += 4) if (Math.abs(u) > 9) walls.push({ x: CX + nx*118 - ny*u, y: CY + ny*118 + nx*u, a: Math.atan2(nx, -ny), k: 'stone', fall: 0 });
+                }
+                for (let x = BR.x0+2; x < BR.x1; x += 4) for (const k of [-1,1]) walls.push({ x, y: CY + k*(BR.hw-.3), a: 0, k: 'rail', fall: 0 });
+                for (const road of roads) for (let i = 6; i < road.length; i += 5) for (const k of [-1,1]) {
+                    const p = road[i], n = p.angle + Math.PI/2, off = halfW(p) + 8 + Math.random()*3, x = p.x + Math.cos(n)*off*k, y = p.y + Math.sin(n)*off*k;
+                    if (Math.random() < .25 || x < 12 || Math.abs(y) > 485 || Math.abs(x-river(y)) < 34 || (Math.abs(x-CX) < 170 && Math.abs(y-CY) < 170)) continue;
+                    if ((x < 230 && Math.abs(y) < 105) || (x > CX+860 && Math.abs(y-CY-100) < 90) || (x > CX+100 && x < CX+230 && Math.abs(y-CY) < 85)) continue;
+                    if (roads.some(r => r.some(q => Math.hypot(q.x-x, q.y-y) < 14.5)) || huts.some(h => Math.hypot(h.x/M2PX-x, h.y/M2PX-y) < 17)) continue;
+                    const big = Math.hypot(x-CX, y-CY) < 330 || Math.random() < .2 ? 1.3 : 1; add(x, y, p.x-x, p.y-y, (10 + Math.random()*3)*big, (8 + Math.random()*2)*big);
+                }
+                for (const sx of [-1,1]) for (const sy of [-1,1]) for (const k of [-1,0,1]) {
+                    const a = Math.atan2(sy, sx) + Math.PI/2 + k*.3*-1;
+                    stones.push({ x: P(CX + sx*(68 - k*sx*sy*5)), y: P(CY + sy*(68 + k*5)), a: a - Math.PI/2, hl: 3.2, hw: 1, h: 1.85, color: 0x8a857a });
+                }
+                const clearOf = (x, y, r) => !roads.some(rd => rd.some(q => Math.hypot(q.x-x, q.y-y) < 8+r)) && Math.abs(x-river(y)) > 18+r && !huts.some(h => Math.hypot(h.x/M2PX-x, h.y/M2PX-y) < r + h.w/M2PX*.6);
+                const obj = (x, y, k) => walls.push({ x, y, a: Math.random()*6, k, fall: 0 });
+                for (const sx of [-1,1]) for (const sy of [-1,1]) obj(CX+sx*111, CY+sy*111, 'well');
+                for (const h of huts.slice(1)) { const d = h.h/M2PX/2 + 6, x = h.x/M2PX + Math.sin(h.angle)*d, y = h.y/M2PX - Math.cos(h.angle)*d; if (!roads.some(rd => rd.some(q => Math.hypot(q.x-x, q.y-y) < 10))) obj(x, y, 'tree' + Math.floor(Math.random()*5)); }
+                for (let n = 0, i = 0; n < 45 && i < 2000; i++) { const x = 260 + Math.random()*1800, y = Math.random()*940 - 470;
+                    if (Math.hypot(x-CX, y-CY) < 210 || !clearOf(x, y, 20)) continue; add(x, y, Math.random()-.5, Math.random()-.5, 6+Math.random()*3, 4+Math.random()*2); huts[huts.length-1].shed = true; n++; }
+                for (const f of FORDS) for (const bank of [-1,1]) for (const side of [-1,1]) for (let i = 0; i < 5; i++) {
+                    const y = f + side*13; walls.push({ x: river(y) + bank*(17 + i*4), y, a: 0, k: 'stone', fall: 0 });
+                }
+                makeMask();
+                return huts.map(h => Object.assign({}, h));
+            }
+            const water = () => { const out = []; for (let y = -500; y < 500; y += 10) { const m = y+5; if (isFord(m) || Math.abs(m-CY) < BR.hw+6) continue; out.push({ x: P(river(m)), y: P(m), hw: P(14.5), hh: P(5.5), angle: 0 }); } return out; };
+            function tick(dt) {
+                const tanks = [playerTank, ...allOtherTanks()].filter(t => t && !t.dead);
+                drowning(dt, tanks);
+                for (const w of walls) {
+                    if (w.fall) { if (w.fall < 3) w.fall += dt; continue; }
+                    const x = P(w.x), y = P(w.y);
+                    for (const t of tanks) if (Math.abs(t.x-x) < P(3.5) && Math.abs(t.y-y) < P(3.5)) { w.fall = .001; t.speed *= w.k === 'rail' ? .85 : .75; break; }
+                    if (!w.fall) for (const p of projectiles) if (Math.hypot(p.x-x, p.y-y) < P(3) && shellAbsH(p, 0) - terrainH(x, y) < 3) { w.fall = .001; break; }
+                }
+            }
+            function mini(ctx, tx, ty, sc) {
+                ctx.save(); ctx.lineJoin = ctx.lineCap = 'round';
+                const line = (pts, c, w) => { ctx.strokeStyle = c; ctx.lineWidth = Math.max(1, P(w)*sc); ctx.beginPath(); pts.forEach((q, i) => ctx[i ? 'lineTo' : 'moveTo'](tx(P(q.x)), ty(P(q.y)))); ctx.stroke(); };
+                ctx.fillStyle = '#b49266'; ctx.fillRect(tx(P(CX-100)), ty(P(CY-100)), P(200)*sc, P(200)*sc);
+                (roads || []).forEach(r => line(r, '#b49266', 16));
+                const rv = []; for (let y = -515; y <= 515; y += 5) rv.push({ x: river(y), y }); line(rv, '#3f7f9e', 24);
+                line([{ x: BR.x0, y: CY }, { x: BR.x1, y: CY }], '#4a2f1b', 22); ctx.restore();
+            }
+            return { ground, onBridge, WL, CX, CY, MAIN, BR, FORDS, river, isFord, halfW, build, water, tick, mini, stones: () => stones, get roads() { return roads; }, get walls() { return walls; } };
+        })();
 
         // ---------- MESSAGE COLOURS + COLOURBLIND MODES ----------
         const MSG_POSITIVE = { green: { label: 'Green', color: '#16c95c' }, blue: { label: 'Blue', color: '#1ec8ff' }, purple: { label: 'Purple', color: '#c05cff' } };
@@ -2331,82 +2434,42 @@
             else { ctx.fillStyle = '#b91c1c'; ctx.fillRect(-HOUSE_W / 2, -HOUSE_H / 2, HOUSE_W, HOUSE_H); }
             ctx.restore();
         }
+        let spawnPreview = null;   // the next battle's houses, built early so the spawn map matches the battle
         function drawSpawnMap() {
             const canvas = document.getElementById('spawnMapCanvas');
             if (!canvas) return;
-            const ctx = canvas.getContext('2d');
-            const W = canvas.width, H = canvas.height;     // 512 x 512
-            const R = 160, pcx = W - R / 3, pcy = H / 2;   // capture point: only its left 2/3 (4R/3 of its 2R width) fits in the picture
-            const mine = { fill: `rgba(${hexToRgbStr(UNIT.team)}, 0.7)`, stroke: UNIT.team }, theirs = { fill: `rgba(${hexToRgbStr(UNIT.enemy)}, 0.7)`, stroke: UNIT.enemy };
-            const escortCol = currentMissionType === 'escort' ? mine : theirs;
-            const defendCol = currentMissionType === 'escort' ? theirs : mine;
-            // the same look as in the battle: camo colours, a thin blue border on friendly tanks, none on enemies
-            const sceneTank = (x, y, a, ta, col, camo, spec) => drawTank(ctx, x, y, a, ta, camo.fill, camo.stroke, spec, false, borderFor(col === mine ? 'team' : 'enemy'));
-
+            if (!awaitingRespawn && !spawnPreview) spawnPreview = NW.build();
+            const ctx = canvas.getContext('2d'), W = canvas.width, view = 920 * M2PX, sc = W / view;
+            const cx = NW.CX * M2PX, cy = NW.CY * M2PX;
+            const tx = x => W/2 + (x - cx) * sc, ty = y => W/2 + (y - cy) * sc;
             ctx.setTransform(1, 0, 0, 1, 0, 0);
-            ctx.clearRect(0, 0, W, H);
-            ctx.save();
-            ctx.beginPath(); ctx.rect(0, 0, W, H); ctx.clip();
-
-            // grass: the same texture as the battlefield
-            if (imgGrass.complete && imgGrass.naturalWidth !== 0) {
-                ctx.fillStyle = ctx.createPattern(imgGrass, 'repeat');
-                ctx.fillRect(0, 0, W, H);
-            } else { ctx.fillStyle = '#062b12'; ctx.fillRect(0, 0, W, H); }
-
-            // the capture point (uncaptured: held by the defenders)
-            const cc = getCapColors();
-            ctx.fillStyle = cc.base.fillBase + '0.14)';
-            ctx.strokeStyle = cc.base.solid;
-            ctx.lineWidth = 4;
-            ctx.beginPath(); ctx.arc(pcx, pcy, R, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-
-            // houses
-            drawSpawnSceneHouse(ctx, 330, 58, 0.15);
-            drawSpawnSceneHouse(ctx, 92, 452, -0.2);
-
-            // burnt ground under the wrecks
-            const wrecks = [
-                { id: 'is4', x: 262, y: 182, a: Math.PI - 0.4, t: Math.PI - 0.25 },
-                { id: 'centurion5', x: 250, y: 336, a: -0.45, t: -0.2 },
-                { id: 'e50', x: 372, y: 392, a: 0.5, t: 0.8 },
-                { id: 'obj268', x: 300, y: 262, a: Math.PI + 0.35, t: Math.PI + 0.45 }
-            ].map(w => Object.assign(w, { spec: spawnSceneSpec(w.id) || spawnSceneSpec('t54') })).filter(w => w.spec);
-            wrecks.forEach(w => {
-                const g = ctx.createRadialGradient(w.x, w.y, 0, w.x, w.y, 46);
-                g.addColorStop(0, 'rgba(8,6,4,0.7)'); g.addColorStop(0.6, 'rgba(12,9,6,0.4)'); g.addColorStop(1, 'rgba(12,9,6,0)');
-                ctx.fillStyle = g; ctx.beginPath(); ctx.arc(w.x, w.y, 46, 0, Math.PI * 2); ctx.fill();
+            ctx.fillStyle = '#062b12'; ctx.fillRect(0, 0, W, W);
+            NW.mini(ctx, tx, ty, sc);
+            ctx.fillStyle = '#a16207';
+            (awaitingRespawn ? mapObstacles : spawnPreview).forEach(h => {
+                ctx.save(); ctx.translate(tx(h.x), ty(h.y)); ctx.rotate(h.angle || 0); ctx.scale(sc, sc);
+                HOUSE_HITBOX_PARTS.forEach(q => ctx.fillRect(q.x0 * h.w, q.y0 * h.h, (q.x1 - q.x0) * h.w, (q.y1 - q.y0) * h.h));
+                ctx.restore();
             });
-            wrecks.forEach(w => drawTank(ctx, w.x, w.y, w.a, w.t, '#2a2a2a', '#070707', w.spec)); // burnt-out: black / dark gray
-
-            // convoy: two rows of trucks driving east, towards the point
-            [226, 286].forEach(y => [38, 118, 198].forEach(x => drawConvoyTruck(ctx, { x, y, angle: 0, destroyed: false })));
-
-            // two T-54s escorting the convoy (one on each side of it), guns turned towards the point
-            const t54 = spawnSceneSpec('t54');
-            if (t54) {
-                sceneTank(140, 150, 0.3, 0.4, escortCol, CAMO.green, t54);
-                sceneTank(160, 366, -0.35, -0.3, escortCol, CAMO.green, t54);
-            }
-
-            // the defenders on the point: two E-75s in front, the Jagdtiger behind them, all facing the convoy (west)
-            const e75 = spawnSceneSpec('e75'), jt = spawnSceneSpec('jagd_tiger');
-            if (e75) {
-                sceneTank(392, 188, Math.PI + 0.28, Math.PI + 0.35, defendCol, CAMO.sand, e75);
-                sceneTank(392, 324, Math.PI - 0.32, Math.PI - 0.4, defendCol, CAMO.sand, e75);
-            }
-            if (jt) sceneTank(452, 256, Math.PI + 0.15, Math.PI + 0.2, defendCol, CAMO.gray, jt);
-
-            // fire and smoke on every wreck (drawn last so the flames and smoke sit on top)
-            wrecks.forEach((w, i) => drawBurnSite(ctx, { x: w.x, y: w.y, ang: w.a, big: w.id === 'e50' ? 1 : 1.25, age: 5 + (performance.now() / 1000) % (1 / 0.35), fireS: 1e6, fireK: 1 }, 3 + i * 7.3));
-
-            // soft vignette so the picture sits nicely in its frame
-            const v = ctx.createRadialGradient(W / 2, H / 2, H * 0.35, W / 2, H / 2, H * 0.78);
-            v.addColorStop(0, 'rgba(0,0,0,0)'); v.addColorStop(1, 'rgba(0,0,0,0.45)');
-            ctx.fillStyle = v; ctx.fillRect(0, 0, W, H);
-            ctx.restore();
+            // your team's boundary: shaded red beyond it
+            const edge = [];
+            const far = currentMissionType === 'escort' ? W : 0;
+            const escortX = awaitingRespawn && dynBorders ? dynBorders.att.cur : (NW.CX + ESCORT_BORDER_M) * M2PX;
+            for (let y = cy - view/2; y <= cy + view/2 + 1; y += view/64) edge.push([tx(currentMissionType === 'escort' ? escortX : defenderEdgeX(y)), ty(y)]);
+            const trace = () => edge.forEach((q, i) => ctx[i ? 'lineTo' : 'moveTo'](q[0], q[1]));
+            ctx.fillStyle = 'rgba(220, 38, 38, 0.30)'; ctx.beginPath(); trace(); ctx.lineTo(far, W); ctx.lineTo(far, 0); ctx.fill();
+            ctx.strokeStyle = '#dc2626'; ctx.lineWidth = 3; ctx.beginPath(); trace(); ctx.stroke();
+            // capture point
+            const colors = getCapColors(), taken = awaitingRespawn && checkpoints[0] && checkpoints[0].captured, c = taken ? colors.cap : colors.base;
+            ctx.fillStyle = c.fillBase + '0.25)'; ctx.strokeStyle = c.solid; ctx.lineWidth = 3;
+            ctx.beginPath(); ctx.arc(tx(cx), ty(cy), CP_RADIUS_M * M2PX * sc, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+            if (!awaitingRespawn) return;
+            const dot = (t, color) => { ctx.beginPath(); ctx.arc(tx(t.x), ty(t.y), 6, 0, Math.PI * 2); ctx.fillStyle = color; ctx.fill(); };
+            enemyTanks.forEach(e => { if (e.visible !== false) dot(e, UNIT.enemy); });
+            aiAlliedTeam.forEach(a => dot(a, UNIT.team));
+            aiSquadmates.forEach(a => dot(a, UNIT.platoon));
         }
-        // The fires flicker, so the picture is redrawn every frame while the spawn screen is open
+
         let spawnSceneAnim = null;
         function startSpawnSceneAnimation() {
             if (spawnSceneAnim) return;
@@ -2549,6 +2612,7 @@
             spawnModal.classList.remove('hidden');
 
             // Force a fresh 50/50 random mission objective calculation every single battle launch
+            if (!awaitingRespawn) spawnPreview = null;   // a new battle gets a new town
             if (!awaitingRespawn) currentMissionType = Math.random() < 0.5 ? 'escort' : 'defender'; // a respawn keeps the running battle's mission
 
             const mapText = document.getElementById('spawn-objective-text');
@@ -2762,8 +2826,8 @@
         const DEFENDER_FORMATION_DEPTH_M = 90;   // the rearmost platoon sits this far behind the respawn line
         function getDefenderSpawnInfo() {
             const cp = checkpoints[0];
-            if ((Date.now() - battleStartTime) / 1000 < DEFENDER_INITIAL_SPAWN_S) return { x: cp.x + cp.r + 10 * M2PX };
-            return { x: cp.x + (DEFENDER_RESPAWN_M - DEFENDER_FORMATION_DEPTH_M) * M2PX };
+            if ((Date.now() - battleStartTime) / 1000 < DEFENDER_INITIAL_SPAWN_S) return { x: cp.x + 125 * M2PX, y: cp.y };
+            return { x: cp.x + (DEFENDER_RESPAWN_M - DEFENDER_FORMATION_DEPTH_M) * M2PX, y: cp.y + 100 * M2PX };
         }
         function getDefenderSpawnX() { return getDefenderSpawnInfo().x; }
 
@@ -2799,11 +2863,11 @@
             const cp1X = CP1_X_M * M2PX; 
             const cpRadius = CP_RADIUS_M * M2PX; 
             checkpoints = [];
-            for (let i = 0; i < NUM_CAPTURE_POINTS; i++) checkpoints.push({ x: cp1X, y: 0, r: cpRadius, captured: false, progress: 0 });
+            for (let i = 0; i < NUM_CAPTURE_POINTS; i++) checkpoints.push({ x: cp1X, y: NW.CY * M2PX, r: cpRadius, captured: false, progress: 0 });
 
             // Convoy spawns starting 15m inside leftmost map border with 4m buffer between trucks
             convoyTrucks = [];
-            const convoyStartX = MAP_BOUNDS.minX + 15 * M2PX;
+            const convoyStartX = MAP_BOUNDS.minX + 50 * M2PX;
             const truckLength = 10.5 * OLD_M2PX;
             const truckBuffer = 4 * OLD_M2PX; // 4 old-m gap between trucks (same pixel size as before)
             const truckStep = truckLength + truckBuffer;
@@ -2814,7 +2878,7 @@
             }
             initConvoy();
 
-            mapObstacles = generateMapHouses(); buildTerrain();   // new random house sizes (and the walls between the spawns) every battle
+            mapObstacles = spawnPreview || NW.build(); spawnPreview = null; buildTerrain();   // new random house sizes (and the walls between the spawns) every battle
             buildAIWalls();
 
             // Escorting team spawn (West side): Front of convoy line, 75m North/South clearance
@@ -2824,8 +2888,8 @@
             const escortAngle = 0;
 
             // Defending team spawn (East side): 10m East of CP1 outer edge
-            const defenderSpawnX = cp1X + cpRadius + 10 * M2PX;
-            const defenderSpawnY = 0;
+            const defenderSpawnX = cp1X + 125 * M2PX;
+            const defenderSpawnY = NW.CY * M2PX;
             const defenderAngle = Math.PI;
 
             let spawnX, spawnY, spawnAngle;
@@ -2884,7 +2948,7 @@
             aiAlliedTeam = [];
             enemyTanks = [];
             ['Alpha', 'Bravo', 'Charlie', 'Delta', 'Echo', 'Foxtrot'].forEach(name => {
-                const pts = platoonSlots.filter(r => r[3] === name).map(r => ({ x: spawnX + (r[0] * M2PX * offsetDir), y: r[1] * M2PX }));
+                const pts = platoonSlots.filter(r => r[3] === name).map(r => ({ x: spawnX + (r[0] * M2PX * offsetDir), y: spawnY + (currentMissionType === 'escort' ? 75 * M2PX : 0) + r[1] * M2PX }));
                 makePlatoon('ally', name, randomPick(teamNations.ally), pts, spawnAngle, spawnX);
             });
 
@@ -2901,7 +2965,7 @@
                 { x: enemySpawnX + 15 * M2PX * enemyDir, y: enemySpawnY + 10 * M2PX }
             ], enemyAngle, enemySpawnX);
             ['Alpha', 'Bravo', 'Charlie', 'Delta', 'Echo', 'Foxtrot'].forEach(name => {
-                const pts = platoonSlots.filter(r => r[3] === name).map(r => ({ x: enemySpawnX + (r[0] * M2PX * enemyDir), y: r[1] * M2PX }));
+                const pts = platoonSlots.filter(r => r[3] === name).map(r => ({ x: enemySpawnX + (r[0] * M2PX * enemyDir), y: enemySpawnY + (currentMissionType === 'escort' ? 0 : 75 * M2PX) + r[1] * M2PX }));
                 makePlatoon('enemy', name, randomPick(teamNations.enemy), pts, enemyAngle, enemySpawnX);
             });
 
@@ -3243,20 +3307,11 @@
                 return { kx: Math.cos(a) * k, ky: Math.sin(a) * k, amp: grade / k, ph: Math.random() * 2 * Math.PI };
             });
         }
-        function baseH(x, y) {   // the rolling ground alone, x / y in METRES (never below 0)
-            let h = 0;
-            for (const w of waves) h += w.amp * (1 + Math.sin(w.kx * x + w.ky * y + w.ph));
-            return h;
-        }
-        function terrainH(x, y) {   // ground height in metres at a point in px
-            let h = 0;
-            for (const k of hills) { const dx = x / M2PX - k.x, dy = y / M2PX - k.y, q = dx * dx + dy * dy;
-                if (q < k.r * k.r) h = Math.max(h, k.h * 0.5 * (1 + Math.cos(Math.PI * Math.sqrt(q) / k.r))); }
-            return h + baseH(x / M2PX, y / M2PX);
-        }
+        function baseH(x, y) { return NW.ground(x, y); }
+        function terrainH(px, py) { const x = px / M2PX, y = py / M2PX; return NW.onBridge(x, y) ? .18 : NW.ground(x, y); }
         function hullSlope(t, ang) { const c = Math.cos(ang) * 3 * M2PX, s = Math.sin(ang) * 3 * M2PX; return Math.atan((terrainH(t.x + c, t.y + s) - terrainH(t.x - c, t.y - s)) / 6); }
         function buildTerrain() {
-            hills = []; coverBlocks = []; buildWaves();
+            hills = []; waves = []; coverBlocks = NW.stones(); return;
             const x0 = CONVOY_FRONT_X_M + 70, x1 = CP1_X_M - CP_RADIUS_M - 20, top = MAP_BOUNDS.maxY / M2PX;
             const rand = (a, b) => a + Math.random() * (b - a);
             const clear = (x, y, d) => mapObstacles.every(o => Math.hypot(o.x / M2PX - x, o.y / M2PX - y) > d);
@@ -6504,10 +6559,7 @@
 
                 // HOUSE COLLISION: the orange border is the hitbox. It is the union of two rectangles (fractions of house w/h),
         // matching the polygon drawn in drawHouse(): the wide roof body + the small bump at the bottom center.
-        const HOUSE_HITBOX_PARTS = [
-            { x0: -0.423, x1: 0.408, y0: -0.353, y1: 0.328 }, // main roof body
-            { x0: -0.253, x1: 0.220, y0: 0.328, y1: 0.398 }   // bottom center bump
-        ];
+        const HOUSE_HITBOX_PARTS = [{ x0: -0.5, x1: 0.5, y0: -0.5, y1: 0.5 }];
         // The hull may travel up to the INSIDE edge of the orange border line: the border is drawn 3px thick and centered on
         // the hitbox outline, so its inside edge is half of that (1.5px) in from the outline. Same for every angle of impact.
         const HOUSE_COLLISION_INSET_PX = 1.5;
@@ -7461,7 +7513,7 @@
         }
 
         function getStaticObstacleRects() {
-            const rects = [];
+            const rects = NW.water().map(r => Object.assign({ clearance: 8 * M2PX, soft: 10 * M2PX }, r));
             for (const hs of mapObstacles) {
                 const ang = hs.angle || 0, cos = Math.cos(ang), sin = Math.sin(ang);
                 for (const part of HOUSE_HITBOX_PARTS) {
@@ -7564,7 +7616,7 @@
             // the route starts straight behind the rear trucks; trucks sit on it at their column's distance from that start
             const rearX = Math.min(...convoyTrucks.map(t => t.x)), frontX = Math.max(...convoyTrucks.map(t => t.x));
             const x0 = rearX - 10 * M2PX;
-            const route = buildRoute([{ x: x0, y: 0 }, { x: frontX, y: 0 }], CONVOY_TURN_RADIUS_M * M2PX);
+            const route = buildRoute(NW.MAIN.map((q, i) => ({ x: i ? q[0] * M2PX : x0, y: q[1] * M2PX })), CONVOY_TURN_RADIUS_M * M2PX);
             convoyTrucks.forEach(t => { t.route = route; t.s = t.x - x0; t.off = t.y; }); // y was -9 or +9 m: the offset from the center line
             placeConvoyTrucks();
         }
@@ -7613,7 +7665,7 @@
             convoyArrived = false;
             // plan the route to the captured point (houses only: tanks move, so they are dealt with when they get in the way)
             const mainRoutes = new Set(convoyTrucks.filter(t => !t.destroyed && t.state !== 'backup').map(t => t.route));
-            mainRoutes.forEach(r => replanGroup(r, false));
+            
         }
 
         // Is a tank in the convoy's way? (looks along the route ahead of this truck, as wide as the two rows plus clearance)
@@ -8224,7 +8276,8 @@
         function relocateDefenderPlatoon(pl) {
             const spawnInfo = getDefenderSpawnInfo(), nx = spawnInfo.x;
             const rel = pl.spawnPts.map(p => p.x - pl.baseX); // how far behind the spawn line each tank sits
-            pl.spawnPts = pl.spawnPts.map((p, i) => ({ x: nx + rel[i], y: p.y }));
+            pl.spawnPts = pl.spawnPts.map((p, i) => ({ x: nx + rel[i], y: p.y + spawnInfo.y - (pl.curY ?? NW.CY * M2PX) }));
+            pl.curY = spawnInfo.y;
             pl.baseX = nx;
         }
 
@@ -8294,7 +8347,7 @@
             awaitingRespawn = false;
             playerDeathTimer = 0;
             const b = battleSpawnInfo;
-            if (currentMissionType === 'defender') b.x = getDefenderSpawnX(); // defenders respawn behind the point
+            if (currentMissionType === 'defender') { const d = getDefenderSpawnInfo(); b.x = d.x; b.y = d.y; } // defenders respawn behind the point
             buildPlayerPlatoon(spawnSelectedVehicle, b.x, b.y, b.angle, b.squadOffset);
             resolveSpawnOverlaps([playerTank, ...aiSquadmates]);
             platoonOrder = { mode: 'follow', zone: null };
@@ -9025,7 +9078,7 @@
         // ---------- AI GEOMETRY ----------
         function buildAIWalls() {
             aiWalls = []; navGrid = null;
-            aiBlocks = coverBlocks.map(b => ({ x: b.x, y: b.y, hw: b.hw * M2PX, hh: b.hl * M2PX, angle: b.a }));   // concrete: AI drivers go round it (shells use coverBlocks)
+            aiBlocks = coverBlocks.map(b => ({ x: b.x, y: b.y, hw: b.hw * M2PX, hh: b.hl * M2PX, angle: b.a })).concat(NW.water());   // concrete: AI drivers go round it (shells use coverBlocks)
             for (const hs of mapObstacles) {
                 const ang = hs.angle || 0, cos = Math.cos(ang), sin = Math.sin(ang);
                 for (const part of HOUSE_HITBOX_PARTS) {
@@ -10100,7 +10153,7 @@
                 // if one still ends up outside (pushed, or the border moved past it) the same abandon countdown applies
                 if (t.dead) return;
                 const b = squadBorder();
-                const out = t.x < b.minX || t.x > b.maxX || t.y < MAP_BOUNDS.minY || t.y > MAP_BOUNDS.maxY;
+                const out = t.x < (currentMissionType === 'escort' ? MAP_BOUNDS.minX : defenderEdgeX(t.y)) || t.x > b.maxX || t.y < MAP_BOUNDS.minY || t.y > MAP_BOUNDS.maxY;
                 if (out) {
                     t.oobTime = (t.oobTime || 0) + dt;
                     if (t.oobTime >= 15) destroyTank(t);
@@ -10113,7 +10166,7 @@
 
         // ---------- DYNAMIC MAP BORDERS ----------
         // The two teams' borders follow different rules:
-        //  - DEFENDERS (left border): 300m left of the point.
+        //  - DEFENDERS (left border): the river bank nearest the point.
         //  - ESCORTS (right border): ESCORT_BORDER_M right of the point. The convoy arriving at the point wins the battle.
         //   attMax = right border of the escorting team, defMin = left border of the defending team
         const BORDER_DELAY_S = 90;
@@ -10127,11 +10180,16 @@
         function attackerBorderAfterArrival() {
             return checkpoints[0].x + ESCORT_BORDER_M * M2PX;
         }
+        // The defenders' left border is the river bank on the point's side; it follows the river's bends
+        const DEF_EDGE_M = 19;   // from the middle of the river to its east edge
+        function defenderEdgeX(py) { return (NW.river(py / M2PX) + DEF_EDGE_M) * M2PX; }
         function computeBorderTargets() {
+            let east = 0;   // the eastern-most bend: AI tanks stay east of this
+            for (let y = -500; y <= 500; y += 10) east = Math.max(east, defenderEdgeX(y * M2PX));
             const cp = checkpoints[activeCapIndex];
             return {
                 attMax: attackerBorderAfterArrival(convoyArrivedIdx),
-                defMin: cp.x - 300 * M2PX
+                defMin: east
             };
         }
         function updateDynamicBorders(dt) {
@@ -10278,6 +10336,7 @@
             updateSmoke(dt);
             updateSmokeGrenades(dt);
             updateConvoy(dt);
+            NW.tick(dt);
             updateAI(dt);
             resolveAICollisions();
             applyGround(groundBefore);
@@ -10325,13 +10384,13 @@
                     if (Math.abs(nx - dynBorders.att.cur) > 0.5) pendingBorderX = nx;
                 }
             } else {
-                // the defending team's left border sits 300m left of the active point and only moves 90 s after a capture
+                // the defending team's left border is the river bank
                 minAllowedX = dynBorders.def.cur;
                 if (Math.abs(dynBorders.def.target - dynBorders.def.cur) > 0.5) pendingBorderX = dynBorders.def.target;
             }
 
             // Check if player is Out Of Bounds
-            const isOOB = !playerTank.dead && (playerTank.x < minAllowedX || playerTank.x > maxAllowedX || playerTank.y < MAP_BOUNDS.minY || playerTank.y > MAP_BOUNDS.maxY);
+            const isOOB = !playerTank.dead && (playerTank.x < (currentMissionType === 'escort' ? minAllowedX : defenderEdgeX(playerTank.y)) || playerTank.x > maxAllowedX || playerTank.y < MAP_BOUNDS.minY || playerTank.y > MAP_BOUNDS.maxY);
             if (isOOB) {
                 if (!outOfBoundsTimer) outOfBoundsTimer = Date.now();
                 const elapsedSec = Math.floor((Date.now() - outOfBoundsTimer) / 1000);
@@ -10516,17 +10575,41 @@
 
             // Out-of-bounds (outside the current red line) shaded red
             ctx.fillStyle = 'rgba(220, 38, 38, 0.30)';
-            if (minAllowedX > MAP_BOUNDS.minX) ctx.fillRect(x0 - mmW, y0, tx(minAllowedX) - (x0 - mmW), mmH);
+            const bank = [];
+            if (currentMissionType !== 'escort') for (let y = MAP_BOUNDS.minY; y <= MAP_BOUNDS.maxY; y += 10 * M2PX) bank.push([tx(defenderEdgeX(y)), ty(y)]);
+            const traceBank = () => bank.forEach((q, i) => ctx[i ? 'lineTo' : 'moveTo'](q[0], q[1]));
+            if (bank.length) { ctx.beginPath(); traceBank(); ctx.lineTo(x0 - mmW, bank[bank.length-1][1]); ctx.lineTo(x0 - mmW, bank[0][1]); ctx.fill(); }
             if (maxAllowedX < MAP_BOUNDS.maxX) ctx.fillRect(tx(maxAllowedX), y0, mmW * 3, mmH);
             ctx.strokeStyle = '#dc2626';
             ctx.lineWidth = 2;
-            if (minAllowedX > MAP_BOUNDS.minX) { ctx.beginPath(); ctx.moveTo(tx(minAllowedX), y0); ctx.lineTo(tx(minAllowedX), y0 + mmH); ctx.stroke(); }
+            if (bank.length) { ctx.beginPath(); traceBank(); ctx.stroke(); }
             if (maxAllowedX < MAP_BOUNDS.maxX) { ctx.beginPath(); ctx.moveTo(tx(maxAllowedX), y0); ctx.lineTo(tx(maxAllowedX), y0 + mmH); ctx.stroke(); }
             if (pendingBorderX !== null) { // the border's upcoming position (lighter red)
                 ctx.strokeStyle = 'rgba(252, 165, 165, 0.6)';
                 ctx.lineWidth = 1.5;
                 ctx.beginPath(); ctx.moveTo(tx(pendingBorderX), y0); ctx.lineTo(tx(pendingBorderX), y0 + mmH); ctx.stroke();
             }
+
+            // Smoke clouds
+            smokeClouds.forEach(c => {
+                const r = Math.max(smokeBlockRadius(c), c.radiusPx * 0.25 * Math.min(1, c.age / 3.2));
+                ctx.fillStyle = `rgba(220, 220, 220, ${0.5 * smokeCloudAlpha(c)})`;
+                ctx.beginPath();
+                ctx.ellipse(tx(c.x), ty(c.y), r * scX, r * scY, 0, 0, Math.PI * 2);
+                ctx.fill();
+            });
+
+            // Houses (rotated, same shape as the real hitbox)
+            ctx.fillStyle = '#a16207';
+            NW.mini(ctx, tx, ty, scX);
+            mapObstacles.forEach(h => {
+                ctx.save();
+                ctx.translate(tx(h.x), ty(h.y));
+                ctx.rotate(h.angle || 0);
+                ctx.scale(scX, scY);
+                HOUSE_HITBOX_PARTS.forEach(part => ctx.fillRect(part.x0 * h.w, part.y0 * h.h, (part.x1 - part.x0) * h.w, (part.y1 - part.y0) * h.h));
+                ctx.restore();
+            });
 
             // Cap points
             const mmCapColors = getCapColors();
@@ -10546,26 +10629,6 @@
                     ctx.ellipse(tx(cp.x), ty(cp.y), cp.r * scX, cp.r * scY, 0, -Math.PI / 2, -Math.PI / 2 + (cp.progress / 360) * Math.PI * 2);
                     ctx.stroke();
                 }
-            });
-
-            // Smoke clouds
-            smokeClouds.forEach(c => {
-                const r = Math.max(smokeBlockRadius(c), c.radiusPx * 0.25 * Math.min(1, c.age / 3.2));
-                ctx.fillStyle = `rgba(220, 220, 220, ${0.5 * smokeCloudAlpha(c)})`;
-                ctx.beginPath();
-                ctx.ellipse(tx(c.x), ty(c.y), r * scX, r * scY, 0, 0, Math.PI * 2);
-                ctx.fill();
-            });
-
-            // Houses (rotated, same shape as the real hitbox)
-            ctx.fillStyle = '#a16207';
-            mapObstacles.forEach(h => {
-                ctx.save();
-                ctx.translate(tx(h.x), ty(h.y));
-                ctx.rotate(h.angle || 0);
-                ctx.scale(scX, scY);
-                HOUSE_HITBOX_PARTS.forEach(part => ctx.fillRect(part.x0 * h.w, part.y0 * h.h, (part.x1 - part.x0) * h.w, (part.y1 - part.y0) * h.h));
-                ctx.restore();
             });
 
             // Convoy trucks
@@ -11774,17 +11837,6 @@ const R3D = (() => {
     }
     o.material.color.set(color);
   }
-  function borderLine(key, x, len) {   // painted on the ground: a flat strip that follows the terrain
-    const o = get(key, () => new T.Mesh(new T.BufferGeometry(), new T.MeshBasicMaterial({ color: 0xdc2626, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 })));
-    if (o.userData.waves !== waves || Math.abs(o.userData.x - x) > 0.2) {
-      o.userData.waves = waves; o.userData.x = x; o.userData.own = true; o.geometry.dispose();
-      const geo = new T.PlaneGeometry(2, len, 2, Math.ceil(len / 3)); geo.rotateX(-Math.PI / 2);
-      const p = geo.attributes.position;
-      for (let i = 0; i < p.count; i++) p.setY(i, 0.08 + terrainH((x + p.getX(i)) * M2PX, p.getZ(i) * M2PX));
-      o.geometry = geo; o.position.set(x, 0, 0);
-    }
-  }
-
   // ---- camera and aiming ----
   let yaw = 0, pitch = 0.12, sYaw = 0, sPitch = 0.12, saved = null, fov = 60, owner = null;
   let aim = new T.Vector3(100, 0, 0), aimHit = false;
@@ -12268,7 +12320,7 @@ const R3D = (() => {
   // The ground mesh: a fine grid over the battlefield (and a margin), a few huge triangles out to the horizon
   function shapeGround() {
     ground.userData.waves = waves;
-    const B = MAP_BOUNDS, axis = (lo, hi) => { const a = [-6000]; for (let v = lo - 400; v < hi + 400; v += 10) a.push(v); a.push(hi + 400, 6000); return a; };
+    const B = MAP_BOUNDS, axis = (lo, hi) => { const a = [-6000]; for (let v = lo - 400; v < hi + 400; v += 5) a.push(v); a.push(hi + 400, 6000); return a; };
     const xs = axis(m(B.minX), m(B.maxX)), zs = axis(m(B.minY), m(B.maxY)), pos = [], uv = [], idx = [], n = xs.length;
     for (const z of zs) for (const x of xs) { pos.push(x, baseH(x, z), z); uv.push((x + 6000) / 12000, (6000 - z) / 12000); }
     for (let j = 0; j < zs.length - 1; j++) for (let i = 0; i < n - 1; i++) { const a = j * n + i; idx.push(a, a + n, a + 1, a + 1, a + n, a + n + 1); }
@@ -12278,7 +12330,7 @@ const R3D = (() => {
   }
   // Aiming rays are marched along the ground formula: testing every triangle of the mesh each frame would be far too slow
   ground.raycast = function (rc, out) {
-    const o = rc.ray.origin, d = rc.ray.direction, top = waves.reduce((v, w) => v + 2 * w.amp, 0) + 0.01;
+    const o = rc.ray.origin, d = rc.ray.direction, top = 18;
     const gap = t => o.y + d.y * t - baseH(o.x + d.x * t, o.z + d.z * t);
     let t = o.y > top ? (d.y < 0 ? (top - o.y) / d.y : Infinity) : 0;
     for (let prev = t; t < 8000; prev = t, t += 4) {
@@ -12294,7 +12346,7 @@ const R3D = (() => {
   function drawGround(solid) {
     if (ground.userData.waves !== waves) shapeGround();
     hills.forEach(k => solid(get(k, () => hillMesh(k))));
-    coverBlocks.forEach(b => solid(get(b, () => concreteBlock(b))));
+    
   }
   // ---- concrete cover: weathered precast blocks with rounded, chipped edges and steel lifting loops. Same footprint and height as the hitbox ----
   const hash = (x, y, z) => { const v = Math.sin(x * 127.1 + y * 311.7 + z * 74.7) * 43758.5453; return v - Math.floor(v); };
@@ -12411,6 +12463,218 @@ const R3D = (() => {
     if (bushFor !== mapObstacles) plantBushes();
     bushCells.forEach(c => { c.group.visible = Math.hypot(c.mid.x - cam.position.x, c.mid.z - cam.position.z) < BUSH_DRAW_M; });
   }
+  // ---- map scenery: static meshes are baked per material and 200 m cell (few draw calls, off-screen cells skipped) ----
+  let mapFor = null, mapGroup = null, wallMeshes = [], waterTex = null, MK = null;
+  const nrnd = (a, b) => a + Math.random()*(b-a);
+  const speck = (base, cols, n, r) => canvasMap(256, (x, S) => { x.fillStyle = base; x.fillRect(0,0,S,S); for (let i = 0; i < n; i++) { x.fillStyle = cols[i % cols.length]; x.beginPath(); x.ellipse(Math.random()*S, Math.random()*S, nrnd(.5,r), nrnd(.5,r*.7), nrnd(0,3), 0, 7); x.fill(); } });
+  const lam = (map, o) => new T.MeshLambertMaterial(Object.assign({ map, side: T.DoubleSide }, o));
+  const stripes = (base, dark, rows) => canvasMap(256, (x, S) => { x.fillStyle = base; x.fillRect(0,0,S,S); for (let i = 0; i < 1400; i++) { x.fillStyle = i%2 ? 'rgba(0,0,0,.18)' : 'rgba(255,230,180,.14)'; x.fillRect(Math.random()*S, Math.random()*S, rows ? 1.5 : nrnd(8,30), rows ? nrnd(6,20) : 1); } x.fillStyle = dark; for (let v = 0; v < S; v += 32) rows ? x.fillRect(0, v+28, S, 4) : x.fillRect(0, v, S, 2); });
+  const mapKit = () => MK || (MK = { plaster: lam(speck('#cdbd99', ['#bba983','#ddd0af','#a8946c'], 1800, 4)), thatch: lam(stripes('#8d7240', '#5c4727', true)), timber: lam(stripes('#4f3420', '#24160c')), deck: lam(stripes('#4a2e1b', '#1f1209')),
+    stone: lam(speck('#85827a', ['#6b685f','#a09d93','#57544c','#77805f'], 1500, 7), { flatShading: true }), glass: lam(null, { color: '#26333d' }),
+    dirt: lam(speck('#b89668', ['#a78458','#c9aa7c','#97764e','#d2b88c'], 2600, 3), { transparent: true, vertexColors: true, depthWrite: false }), door: lam(null, { color: '#33200f' }), pebble: lam(null, { color: '#ded5bf', flatShading: true }),
+    grass: new T.MeshLambertMaterial({ color: '#5f7f34', side: T.DoubleSide }), paint: null });
+  function quads(list, material, order) {   // [[corner x4 [x,y,z]], alpha x4]
+    const pos = [], uv = [], col = [];
+    for (const [c, a] of list) for (const i of [0,1,2,0,2,3]) { pos.push(...c[i]); uv.push(c[i][0]/7, c[i][2]/7); col.push(1,1,1, a ? a[i] : 1); }
+    const g = new T.BufferGeometry(); g.setAttribute('position', new T.Float32BufferAttribute(pos,3)); g.setAttribute('uv', new T.Float32BufferAttribute(uv,2)); g.setAttribute('color', new T.Float32BufferAttribute(col,4)); g.computeVertexNormals();
+    const o = new T.Mesh(g, material); o.renderOrder = order || 0; return o;
+  }
+  function ribbon(pts, half, y, material, soft, order, level, cuts) {
+    const out = [], ks = cuts ? cuts :  soft ? [-1,-.78,-.4,0,.4,.78,1] : level !== undefined ? [-1,1] : [-1,-.8,-.6,-.4,-.2,0,.2,.4,.6,.8,1];
+    for (let i = 0; i+1 < pts.length; i++) {
+      const at = (p, k) => { const n = p.angle + Math.PI/2, w = half(p), x = p.x + Math.cos(n)*w*k, z = p.y + Math.sin(n)*w*k; return [x, level !== undefined ? level : NW.ground(x, z) + y, z]; }, p = pts[i], q = pts[i+1];
+      for (let j = 0; j+1 < ks.length; j++) out.push([[at(p,ks[j]), at(q,ks[j]), at(q,ks[j+1]), at(p,ks[j+1])], soft ? [ks[j], ks[j], ks[j+1], ks[j+1]].map(k => Math.abs(k) < 1 ? 1 : 0) : null]);
+    }
+    return quads(out, material, order);
+  }
+  // half disc closing one end of the river; outward = the direction pointing away from the river
+  function riverCap(p, outward, radius, y, material, soft, order, level) {
+    const out = [], rs = [0,.17,.34,.5,.66,.82,1], N = 18;
+    const at = (k, i) => { const a = outward - Math.PI/2 + Math.PI*i/N, x = p.x + Math.cos(a)*radius*k, z = p.y + Math.sin(a)*radius*k; return [x, level !== undefined ? level : NW.ground(x, z) + y, z]; };
+    for (let i = 0; i < N; i++) for (let j = 0; j+1 < rs.length; j++) out.push([[at(rs[j],i), at(rs[j+1],i), at(rs[j+1],i+1), at(rs[j],i+1)], soft ? [rs[j], rs[j+1], rs[j+1], rs[j]].map(k => k < 1 ? 1 : 0) : null]);
+    return quads(out, material, order);
+  }
+  // one merged, vertex-coloured shape per kind of prop, drawn instanced
+  function prop(parts) {
+    const pos = [], col = [];
+    for (const [geo, c, x, y, z, sx, sy, sz] of parts) { const g = (geo.index ? geo.toNonIndexed() : geo.clone()).scale(sx||1, sy||1, sz||1).translate(x, y, z), a = g.attributes.position.array, C = new T.Color(c);
+      for (let i = 0; i < a.length; i += 3) { const k = .85 + .3*Math.abs(Math.sin(a[i]*17 + a[i+1]*11 + a[i+2]*7)); pos.push(a[i], a[i+1], a[i+2]); col.push(C.r*k, C.g*k, C.b*k); } }
+    const g = new T.BufferGeometry(); g.setAttribute('position', new T.Float32BufferAttribute(pos,3)); g.setAttribute('color', new T.Float32BufferAttribute(col,3)); g.computeVertexNormals(); return g;
+  }
+  // five kinds of tree: oak, spruce, birch, poplar, apple. Every clump / tier overlaps its neighbours.
+  function treeGeo(type) {
+    let seed = 7 + type*131; const rnd = () => (seed = (seed*16807) % 2147483647) / 2147483647;
+    const parts = [], cyl = (r0, r1, h) => new T.CylinderGeometry(r0, r1, h, 8), fleck = new T.TetrahedronGeometry(1, 0);
+    const limb = (x, y, z, len, r, tiltZ, tiltX, c) => parts.push([cyl(r*.55, r, len).rotateZ(tiltZ).rotateX(tiltX), c, x, y, z]);
+    const lumpy = new T.IcosahedronGeometry(1, 1), lp = lumpy.attributes.position;
+    for (let i = 0; i < lp.count; i++) { const x = lp.getX(i), y = lp.getY(i), z = lp.getZ(i), k = 1 + .17*Math.sin(x*7+y*3)*Math.sin(z*6+y*5) + .08*Math.sin((x-z)*11); lp.setXYZ(i, x*k, y*k, z*k); }
+    // a leaf clump: a solid core with small loose leaves round it, so the outline is ragged
+    const clump = (x, y, z, r, cols, sy = .85, n = 45) => { parts.push([lumpy, cols[0], x, y, z, r, r*sy, r]);
+      for (let i = 0; i < n; i++) { const u = rnd()*2-1, a = rnd()*6.283, q = Math.sqrt(1-u*u), d = r*(.92 + rnd()*.25), s = .11 + rnd()*.09;
+        parts.push([fleck, cols[1 + i%(cols.length-1)], x + Math.cos(a)*q*d, y + u*d*sy, z + Math.sin(a)*q*d, s, s*.6, s]); } };
+    const bark = '#55402c';
+    if (type === 0) {          // oak: short thick trunk, broad crown
+      parts.push([cyl(.24,.42,2.8), bark, 0,1.4,0]);
+      limb(.5,2.7,.1, 1.6,.17, -.75,0, bark); limb(-.5,2.7,-.1, 1.6,.17, .75,0, bark);
+      const c = ['#3d5a27','#4a6b2e','#587a34'];
+      for (const [x,y,z,r] of [[0,3.7,0,1.55],[1.15,3.4,.2,1.15],[-1.15,3.45,-.3,1.2],[.1,3.35,1.15,1.1],[-.2,3.4,-1.15,1.1],[.45,4.55,.25,1.1],[-.6,4.4,.35,1]]) clump(x,y,z,r,c);
+    } else if (type === 1) {   // spruce: jagged tiers
+      parts.push([cyl(.14,.3,2.4), '#4a3524', 0,1.2,0]);
+      [[1.75,1.9,2.2],[1.48,1.8,3.0],[1.18,1.7,3.8],[.86,1.55,4.55],[.52,1.4,5.3]].forEach(([r,h,y], t) => {
+        const g = new T.ConeGeometry(r, h, 18, 2), p = g.attributes.position;
+        for (let i = 0; i < p.count; i++) { const x = p.getX(i), z = p.getZ(i), k = 1 + .2*Math.sin(Math.atan2(z, x)*9 + t*2); p.setXYZ(i, x*k, p.getY(i), z*k); }
+        parts.push([g, t%2 ? '#2c4a31' : '#24402b', 0,y,0]); });
+    } else if (type === 2) {   // birch: slim white trunk with dark marks, light airy crown
+      parts.push([cyl(.09,.18,4.4), '#d9d6cb', 0,2.2,0]);
+      for (const [y,r] of [[.6,.19],[1.3,.175],[2.1,.155],[2.8,.14]]) parts.push([cyl(r,r,.09), '#3b3833', 0,y,0]);
+      const c = ['#6f8f3a','#86a544','#98b552'];
+      for (const [x,y,z,r] of [[0,3.6,0,.95],[.55,3.1,.2,.7],[-.55,3.3,-.2,.72],[.15,4.35,-.15,.85],[-.2,4.0,.45,.7],[0,5.0,0,.6]]) clump(x,y,z,r,c,.95,40);
+    } else if (type === 3) {   // poplar: narrow column
+      parts.push([cyl(.14,.26,2), bark, 0,1,0]);
+      const c = ['#456330','#557536','#66853e'];
+      [[1.9,.72],[2.7,.95],[3.55,.92],[4.4,.78],[5.15,.58],[5.7,.34]].forEach(([y,r]) => clump(0,y,0,r,c,1.15,36));
+    } else {                   // apple: low round crown with fruit
+      parts.push([cyl(.18,.28,1.8), '#5d4430', 0,.9,0]);
+      const c = ['#46672c','#557a33','#638a3a'], cl = [[0,2.6,0,1.3],[.85,2.35,.2,.9],[-.85,2.4,-.15,.9],[.1,2.35,.85,.85],[0,2.4,-.85,.85],[0,3.3,0,.85]];
+      for (const [x,y,z,r] of cl) clump(x,y,z,r,c);
+      for (let i = 0; i < 40; i++) { const [x,y,z,r] = cl[i%cl.length], a = rnd()*6.283, u = rnd()*1.2-.6, q = Math.sqrt(1-u*u)*r*1.08; parts.push([fleck, '#b8342a', x+Math.cos(a)*q, y+u*r, z+Math.sin(a)*q, .13,.13,.13]); }
+    }
+    return prop(parts);
+  }
+  function propGeo(kind) {
+    const cyl = (r0, r1, h, n, open) => new T.CylinderGeometry(r0, r1, h, n||8, 1, open), leaf = new T.IcosahedronGeometry(1, 1);
+    if (kind.startsWith('tree')) return treeGeo(+kind.slice(4));
+    const list = [[cyl(1.15,1.2,1,14,true), '#8a867c', 0,.5,0], [cyl(.9,.9,1,14,true), '#5f5c55', 0,.5,0], [cyl(1,1,.05,14), '#1d3b47', 0,.55,0], [new T.TorusGeometry(1.03,.16,5,16).rotateX(Math.PI/2), '#a39e92', 0,1,0],
+      [cyl(.09,.09,2.2), '#4f3420', -1,1.8,0], [cyl(.09,.09,2.2), '#4f3420', 1,1.8,0], [cyl(.07,.07,2.1).rotateZ(Math.PI/2), '#4f3420', 0,2.3,0], [cyl(.22,.17,.35), '#6b4a2b', .2,1.7,0], [new T.ConeGeometry(1.7,.9,4), '#7a4a32', 0,3.3,0]];
+    return prop(list);
+  }
+  let propMat = null, cobble = null;
+  function shedModel(h) {
+    const M = mapKit(), g = new T.Group(), w = m(h.w), d = m(h.h);
+    const bx = (mt, sx, sy, sz, x, y, z, rx) => { const o = new T.Mesh(new T.BoxGeometry(sx,sy,sz), mt); o.position.set(x,y,z); o.rotation.x = rx || 0; g.add(o); };
+    bx(M.deck, w, 2.6, d, 0, 1.1, 0);
+    bx(M.timber, 1.25, 1.95, .1, 0, .95, d/2+.03); bx(M.door, .95, 1.8, .1, 0, .9, d/2+.07); bx(M.stone, .1, .1, .08, .3, .95, d/2+.14);
+    const a = w/2+.5, b = d/2+.6, e = 2.35, R = e + d*.4;
+    for (const k of [-1,1]) {
+      g.add(quads([[[[-a,e,k*b],[a,e,k*b],[a*.9,R,0],[-a*.9,R,0]]]], M.thatch));
+      g.add(quads([[[[k*w/2,2.4,-d/2],[k*w/2,2.4,d/2],[k*w/2,R-.3,0],[k*w/2,R-.3,0]]]], M.plaster));
+    }
+    bx(M.timber, w*1.08, .2, .28, 0, R, 0);
+    for (const x of [-w/2, w/2]) for (const z of [-d/2, d/2]) bx(M.timber, .22, 2.8, .22, x, 1.3, z);
+    g.position.set(m(h.x), terrainH(h.x, h.y), m(h.y)); g.rotation.y = -h.angle; return g;
+  }
+  function hutModel(h) {
+    if (h.shed) return shedModel(h);
+    const M = mapKit(), g = new T.Group(), w = m(h.w), d = m(h.h), H = 3.4, R = 6.4;
+    const bx = (mt, sx, sy, sz, x, y, z) => { const o = new T.Mesh(new T.BoxGeometry(sx,sy,sz), mt); o.position.set(x,y,z); g.add(o); };
+    bx(M.stone, w, 1.6, d, 0, -.2, 0); bx(M.plaster, w-.3, H-.6, d-.3, 0, .6+(H-.6)/2, 0);
+    for (const x of [-w/2+.2, -w/4, w/4, w/2-.2]) for (const z of [-d/2+.12, d/2-.12]) bx(M.timber, .25, H, .2, x, H/2, z);
+    for (const z of [-d/2+.1, d/2-.1]) bx(M.timber, w, .25, .22, 0, H-.12, z);
+    bx(M.timber, 1.6, 2.4, .2, 0, 1.2, d/2); bx(M.stone, 2, .2, .8, 0, .1, d/2+.4);
+    for (const x of [-w*.33, w*.33]) for (const z of [-d/2+.08, d/2-.08]) { bx(M.timber, 1.5, 1.3, .15, x, 2, z); bx(M.glass, 1.2, 1, .2, x, 2, z); }
+    const a = w/2+.7, b = d/2+.8, e = H-.15;
+    for (const k of [-1,1]) {
+      g.add(quads([[[[-a,e,k*b],[a,e,k*b],[a*.86,R,0],[-a*.86,R,0]]]], M.thatch));
+      g.add(quads([[[[k*(w/2-.15),H,-d/2+.15],[k*(w/2-.15),H,d/2-.15],[k*(w/2-.15),R-.5,0],[k*(w/2-.15),R-.5,0]]]], M.plaster));
+    }
+    bx(M.timber, w*1.22, .25, .35, 0, R, 0); bx(M.stone, .9, 2.4, .9, w*.28, R-.3, -d*.12);
+    g.scale.y = Math.max(1, Math.min(1.15, w/12)); g.position.set(m(h.x), terrainH(h.x, h.y), m(h.y)); g.rotation.y = -h.angle; return g;
+  }
+  function bake(root, into) {
+    root.updateMatrixWorld(true);
+    const bins = new Map();
+    root.traverse(o => { if (!o.isMesh) return; const g = (o.geometry.index ? o.geometry.toNonIndexed() : o.geometry.clone()).applyMatrix4(o.matrixWorld), e = o.matrixWorld.elements,
+      p = g.attributes.position, key = Math.floor(p.getX(0)/200) + ',' + Math.floor(p.getZ(0)/200) + o.material.uuid;
+      let b = bins.get(key); if (!b) bins.set(key, b = { m: o.material, p: [], n: [], u: [] });
+      for (const [to, at] of [[b.p,'position'],[b.n,'normal'],[b.u,'uv']]) { const a = g.attributes[at].array; for (let i = 0; i < a.length; i++) to.push(a[i]); } g.dispose(); });
+    bins.forEach(b => { const g = new T.BufferGeometry(); g.setAttribute('position', new T.Float32BufferAttribute(b.p,3)); g.setAttribute('normal', new T.Float32BufferAttribute(b.n,3)); g.setAttribute('uv', new T.Float32BufferAttribute(b.u,2)); into.add(new T.Mesh(g, b.m)); });
+  }
+  const dummyM = new T.Object3D();
+  function instances(geo, material, list, group) {
+    const o = new T.InstancedMesh(geo, material, list.length);
+    list.forEach((q, i) => { dummyM.position.set(q[0], q[1], q[2]); dummyM.rotation.set(0, q[3], 0); dummyM.scale.set(q[4], q[5], q[6]); dummyM.updateMatrix(); o.setMatrixAt(i, dummyM.matrix); });
+    o.frustumCulled = false; group.add(o); return o;
+  }
+  function buildMap() {
+    const M = mapKit(), W = NW, CX = W.CX, CY = W.CY;
+    if (mapGroup) { scene.remove(mapGroup); mapGroup.traverse(o => o.geometry && o.geometry.dispose()); }
+    mapFor = mapObstacles; mapGroup = new T.Group(); scene.add(mapGroup);
+    const flat = new T.Group();
+    M.dirt.polygonOffset = true; M.dirt.polygonOffsetFactor = -3;
+    W.roads.forEach((r, i) => { let run = []; const flush = () => { if (run.length > 1) mapGroup.add(ribbon(run, W.halfW, .07 + i*.003, M.dirt, true, 1)); run = []; };
+      for (const p of r) if ((Math.abs(p.x-CX) < 90 && Math.abs(p.y-CY) < 90) || Math.abs(p.x-W.river(p.y)) < 20) flush(); else run.push(p); flush(); });
+    const strip = (x0, x1, z) => { const a = []; for (let x = x0; x <= x1; x += 4) a.push({ x, y: z, angle: 0 }); return a; };
+    mapGroup.add(ribbon(strip(CX-100, CX+100, CY-92), () => 8, .06, M.dirt, true, 1), ribbon(strip(CX-100, CX+100, CY+92), () => 8, .06, M.dirt, true, 1));
+    for (const x of [CX-92, CX+92]) { const a = []; for (let y = CY-84; y <= CY+84; y += 4) a.push({ x, y, angle: Math.PI/2 }); mapGroup.add(ribbon(a, () => 8, .06, M.dirt, true, 1)); }
+    cobble = cobble || canvasMap(512, (x, S) => { x.fillStyle = '#5d574c'; x.fillRect(0,0,S,S); for (let j = 0; j < 16; j++) for (let i = -1; i < 16; i++) { x.fillStyle = `hsl(${nrnd(30,45)},${nrnd(6,14)}%,${nrnd(44,66)}%)`; x.beginPath(); x.ellipse(i*32 + (j%2)*16 + 16, j*32+16, nrnd(12,15), nrnd(11,14), nrnd(-.3,.3), 0, 7); x.fill(); } });
+    const floor = quads([[[[CX-84,6.05,CY-84],[CX+84,6.05,CY-84],[CX+84,6.05,CY+84],[CX-84,6.05,CY+84]]]], lam(cobble)); mapGroup.add(floor);
+    const rv = []; for (let y = -515; y <= 515; y += 5) rv.push({ x: W.river(y), y, angle: Math.atan2(5, W.river(y+2.5)-W.river(y-2.5)) });
+    waterTex = canvasMap(256, (x, S) => { x.fillStyle = '#2f6275'; x.fillRect(0,0,S,S); x.lineWidth = 2; for (let i = 0; i < 260; i++) { const a = Math.random()*S, b = Math.random()*S; x.strokeStyle = i%3 ? 'rgba(150,200,215,.28)' : 'rgba(10,40,55,.35)'; x.beginPath(); x.moveTo(a,b); x.quadraticCurveTo(a+12, b-5, a+nrnd(18,34), b); x.stroke(); } });
+    const bed = (half, color, y, order) => mapGroup.add(ribbon(rv, half, y, new T.MeshLambertMaterial({ color, side: T.DoubleSide }), false, order));
+    const bedMat = new T.MeshLambertMaterial({ color: '#6e6448', side: T.DoubleSide, transparent: true, vertexColors: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 });
+    mapGroup.add(ribbon(rv, () => 22, .05, bedMat, true, 0, undefined, [-1,-.82,-.66,-.5,-.34,-.17,0,.17,.34,.5,.66,.82,1]));
+    const depth = p => Math.max(0, Math.min(1, (Math.min(...W.FORDS.map(f => Math.abs(p.y-f))) - 10) / 14));
+    const water = ribbon(rv, () => 20.5, 0, new T.MeshPhongMaterial({ map: waterTex, color: '#cfe6ee', specular: '#99bbcc', shininess: 60, transparent: true, opacity: .88, depthWrite: false, side: T.DoubleSide }), false, 2, W.WL);
+    mapGroup.add(water);
+    for (const [e, out] of [[rv[0], rv[0].angle + Math.PI], [rv[rv.length-1], rv[rv.length-1].angle]])
+      mapGroup.add(riverCap(e, out, 22, .05, bedMat, true, 0), riverCap(e, out, 20.5, 0, water.material, false, 2, W.WL));
+    const peb = [];
+    for (const f of W.FORDS) { const fr = rv.filter(p => depth(p) < 1 && Math.abs(p.y-f) < 20);
+      for (let i = 0; i < 1300; i++) { const y = f + nrnd(-12,12), s = nrnd(.22,.6); const px = W.river(y) + nrnd(-20,20); peb.push([px, W.ground(px, y) + .08, y, nrnd(0,6), s*1.3, s*.5, s]); } }
+    const po = instances(new T.DodecahedronGeometry(1,0), M.pebble, peb, mapGroup), shades = ['#ffffff','#e6ddc8','#b9b4aa','#fff4d8','#8f8a80'].map(c => new T.Color(c));
+    peb.forEach((q, i) => po.setColorAt(i, shades[i % shades.length]));
+    const B = W.BR, bx = (mt, sx, sy, sz, x, y, z) => { const o = new T.Mesh(new T.BoxGeometry(sx,sy,sz), mt); o.position.set(x,y,z); flat.add(o); };
+    for (let x = B.x0; x < B.x1; x += 1.2) bx(M.deck, 1.12, .25, 2*B.hw, x+.6, .06 + Math.random()*.015, CY);
+    for (let x = B.x0+9; x < B.x1; x += 13) for (const k of [-1,1]) bx(M.timber, .8, 5.6, .8, x, -2.8, CY + k*(B.hw-1.5));
+    for (const k of [-1,1]) { bx(M.timber, B.x1-B.x0, .5, .5, 650, -.02, CY + k*(B.hw+.25)); for (let x = B.x0; x <= B.x1; x += 8.8) bx(M.timber, .55, 1, .55, x, .35, CY + k*(B.hw+.3)); }
+    mapObstacles.forEach(h => flat.add(hutModel(h)));
+    for (const c of coverBlocks) for (let i = 0; i < 11; i++) { const o = new T.Mesh(new T.DodecahedronGeometry(1,0), M.stone), t = (i%4 - 1.5 + (i > 7 ? .5 : 0))*1.55, up = i < 4 ? .35 : i < 8 ? .95 : 1.4;
+      o.position.set(m(c.x) - Math.sin(c.a)*t, up, m(c.y) + Math.cos(c.a)*t); o.position.y += terrainH(c.x, c.y); o.scale.set(1.05, .55, .95); o.rotation.y = i*1.7 - c.a; flat.add(o); }
+    bake(flat, mapGroup);
+    const wl = W.walls;
+    const stoneGeo = new T.BoxGeometry(3.9, 1.1, .7, 6, 3, 1), p = stoneGeo.attributes.position;
+    for (let i = 0; i < p.count; i++) p.setXYZ(i, p.getX(i), p.getY(i) + Math.sin(p.getX(i)*9 + p.getY(i)*7)*.07, p.getZ(i) + Math.sin(p.getX(i)*13 + p.getY(i)*11)*.09);
+    stoneGeo.computeVertexNormals();
+    propMat = propMat || new T.MeshLambertMaterial({ vertexColors: true, side: T.DoubleSide });
+    wallMeshes = ['stone','rail','tree0','tree1','tree2','tree3','tree4','well'].map(k => { const list = wl.filter(w => w.k === k);
+      const geo = k === 'stone' ? stoneGeo : k === 'rail' ? new T.BoxGeometry(3.9, .22, .2).translate(0, .45, 0) : propGeo(k);
+      list.forEach(w => { w.base = terrainH(w.x*M2PX, w.y*M2PX) + (k === 'stone' ? .5 : k === 'rail' ? .1 : 0); });
+      const o = instances(geo, k === 'stone' ? M.stone : k === 'rail' ? M.timber : propMat, list.map(w => { const s = w.k.startsWith('tree') ? (w.s = .88 + Math.random()*.24) : 1; return [w.x, w.base, w.y, -w.a, s, s, s]; }), mapGroup); o.userData.list = list; return o; });
+    // tall grass tufts
+    const blade = []; for (let i = 0; i < 9; i++) { const a = i*2.4, r = .08 + (i%3)*.12, x = Math.cos(a)*r, z = Math.sin(a)*r; blade.push([[[x-.05,0,z],[x+.05,0,z],[x*2.2,.6+(i%4)*.12,z*2.2],[x*2.2,.6+(i%4)*.12,z*2.2]]]); }
+    const tuft = quads(blade, M.grass).geometry;
+    const clear = (x, z) => Math.abs(x-W.river(z)) > 22 && !(Math.abs(x-CX) < 106 && Math.abs(z-CY) < 106) && !W.roads.some(r => r.some(q => Math.abs(q.x-x) < 13 && Math.abs(q.y-z) < 13)) && !mapObstacles.some(h => Math.hypot(m(h.x)-x, m(h.y)-z) < 9);
+    for (let cx = 0; cx < 2150; cx += 100) for (let cz = -500; cz < 500; cz += 100) {
+      const list = []; for (let c = 0; c < 22; c++) { const x = cx + nrnd(5,95), z = cz + nrnd(5,95); if (!clear(x,z)) continue; for (let i = 0; i < 16; i++) { const s = nrnd(.7,1.4); const gx = x + nrnd(-4,4), gz = z + nrnd(-4,4); list.push([gx, W.ground(gx, gz), gz, nrnd(0,6), s, s, s]); } }
+      if (list.length) { const o = instances(tuft, M.grass, list, mapGroup); o.userData.mid = [cx+50, cz+50]; }
+    }
+  }
+  function drawMap() {
+    if (mapFor !== mapObstacles) buildMap();
+    waterTex.offset.y = (performance.now()/9000) % 1;
+    mapGroup.children.forEach(o => { const c = o.userData.mid; if (c) o.visible = Math.hypot(c[0]-cam.position.x, c[1]-cam.position.z) < 380; });
+    wallMeshes.forEach(o => { let dirty = false; o.userData.list.forEach((w, i) => { if (!w.fall || w.done) return;
+      const t = Math.min(1, w.fall*2), sink = Math.max(0, w.fall - .6);
+      dummyM.position.set(w.x, w.base - sink*.9, w.y); dummyM.rotation.set(t*1.5, -w.a, 0, 'YXZ'); dummyM.scale.setScalar(w.fall >= 3 ? 0 : w.s || 1); dummyM.updateMatrix(); o.setMatrixAt(i, dummyM.matrix); dirty = true; w.done = w.fall >= 3; });
+      if (dirty) o.instanceMatrix.needsUpdate = true; });
+  }
+  const sprayMat = color => new T.MeshBasicMaterial({ color, transparent: true, depthWrite: false, side: T.DoubleSide, map: canvasMap(256, (x, S) => { for (let i = 0; i < 5200; i++) { const off = (Math.random()+Math.random()+Math.random()-1.5)*S*.3; x.fillStyle = `rgba(255,255,255,${nrnd(.35,1)})`; x.beginPath(); x.arc(Math.random()*S, S/2+off, nrnd(.6,2.4), 0, 7); x.fill(); } }) });
+  let sprayWhite = null, sprayRed = null;
+  function capCircle(x, z, r) {
+    const o = get('spraycap', () => { const g = new T.RingGeometry(r-1.6, r+1.6, 160, 1), p = g.attributes.position, uv = g.attributes.uv;
+      for (let i = 0; i < p.count; i++) { uv.setXY(i, (i%161)/8, i < 161 ? 0 : 1); } g.rotateX(-Math.PI/2); return new T.Mesh(g, sprayWhite || (sprayWhite = sprayMat(0xffffff))); });
+    o.position.set(x, terrainH(x*M2PX, z*M2PX) + .16, z); o.renderOrder = 4;
+  }
+  function borderLine(key, x, len, z, bank) {   // z given: an east-west edge
+    const o = get(key, () => new T.Mesh(new T.BufferGeometry(), sprayRed || (sprayRed = sprayMat(0xdc2626))));
+    const tag = [mapFor, Math.round(x), len, z, !!bank];
+    if (o.userData.tag && tag.every((v, i) => v === o.userData.tag[i])) return;
+    o.userData.tag = tag; o.geometry.dispose();
+    const g = new T.PlaneGeometry(len, 4, Math.ceil(len/5), 1), p = g.attributes.position, uv = g.attributes.uv;
+    for (let i = 0; i < p.count; i++) { const a = p.getX(i), b = p.getY(i), wz = z === undefined ? a : z+b, wx = z === undefined ? (bank ? NW.river(wz) + DEF_EDGE_M : x)+b : x+a; p.setXYZ(i, wx, NW.ground(wx, wz) + .2, wz); uv.setX(i, uv.getX(i)*len/16); }
+    o.geometry = g; o.renderOrder = 4;
+  }
+
   function render() {
     const w = gc.clientWidth, h = gc.clientHeight, p = playerTank;
     if (ren.domElement.width !== w || ren.domElement.height !== h) { ren.setSize(w, h, false); cam.aspect = w / h; cam.updateProjectionMatrix(); }
@@ -12419,8 +12683,7 @@ const R3D = (() => {
     seen.clear();
     const solid = o => { o.userData.solid = true; return o; };
     drawGround(solid);
-    drawBushes();
-    mapObstacles.forEach(o => solid(place(get(o, () => house(o)), o)));
+    drawMap();
     convoyTrucks.forEach(k => { if (truckTeam() === 'ally' || k.visAlpha > 0.01) { const o = solid(place(get(k, truck), k)); rollTruck(o, k); if (k.destroyed) charTruck(o); } });
     const col = (u, f) => (u.camo || f).fill;
     aiAlliedTeam.forEach(a => tank(a, a, col(a, CAMO.gray), UNIT.team));
@@ -12429,9 +12692,10 @@ const R3D = (() => {
     if (!p.dead && sb < 0.6 && !binos) tank(p, p, CAMO.gray.fill, null);   // hidden in the gunner's sight
     tankWrecks.forEach(t => { tank(t, t, '#1c1a18', null); const o = pool.get(t); if (o) solid(o); });
     const cc = getCapColors();
-    checkpoints.forEach((c, i) => ring('cp' + i, m(c.x), m(c.y), m(c.r), (c.captured ? cc.cap : cc.base).solid));
+    checkpoints.forEach(c => capCircle(m(c.x), m(c.y), m(c.r)));
     const b = MAP_BOUNDS, x0 = currentMissionType === 'escort' ? b.minX : dynBorders.def.cur, x1 = currentMissionType === 'escort' ? dynBorders.att.cur : b.maxX;
-    [x0, x1].forEach((x, i) => borderLine('border' + i, m(x), m(b.maxY - b.minY)));
+    [x0, x1, b.minX, b.maxX].forEach((x, i) => borderLine('border' + i, m(x), m(b.maxY - b.minY), undefined, i === 0 && currentMissionType !== 'escort'));
+    [b.minY, b.maxY].forEach((y, i) => borderLine('edge' + i, m(b.minX + b.maxX)/2, m(b.maxX - b.minX), m(y)));
     projectiles.forEach(drawShell);
     drawTrails();
     muzzleFlashes.forEach(drawFlash);
