@@ -849,6 +849,11 @@
                 <!-- the target symbol is drawn on its own canvas above every HUD panel (e.g. the elevation window) -->
                 <canvas id="targetOverlayCanvas" class="absolute inset-0 w-full h-full pointer-events-none" style="z-index: 60; background-color: transparent !important;"></canvas>
 
+                <!-- TOP-DOWN X-RAY OF MY TANK, above the speedometer. Up = the direction the cursor is pointing -->
+                <div id="hud-topdown" class="absolute left-6 z-40 pointer-events-none bg-slate-900/90 border border-slate-800 backdrop-blur rounded-xl" style="bottom: 160px; padding: 4px; display: none;">
+                    <canvas id="topdownCanvas" width="360" height="360" style="display:block; width:180px; height:180px;"></canvas>
+                </div>
+
                 <!-- BOTTOM LEFT SPEEDOMETER & CRUISE CONTROL HUD -->
                 <div id="hud-speed-card" class="absolute bottom-6 left-6 z-40 pointer-events-none bg-slate-900/90 border border-slate-800 backdrop-blur px-4 py-3 rounded-xl flex flex-col gap-1 min-w-[150px]">
                     <div class="flex justify-between items-baseline">
@@ -4914,6 +4919,20 @@
             ctx.restore();
             ctx.restore();
         }
+        // My tank's 3D x-ray seen from straight above, turned so that "up" is the way the cursor is pointing
+        function drawTopDownXray() {
+            const card = document.getElementById('hud-topdown'), t = playerTank;
+            if (!card) return;
+            const show = !!(t && t.mods && !t.dead && !awaitingRespawn);
+            card.style.display = show ? '' : 'none';
+            if (!show) return;
+            const speed = document.getElementById('hud-speed-card');
+            card.style.bottom = (24 + speed.offsetHeight + 8) + 'px';
+            const cv = document.getElementById('topdownCanvas'), c = cv.getContext('2d'), W = cv.width;
+            c.clearRect(0, 0, W, W);
+            c.drawImage(R3D.xrayTop(t), 0, 0, W, W);
+        }
+
         // I shows the player's platoon; any enemy the player just hit is shown for a few seconds whatever I says
         function drawInternalsAndSpall(ctx) {
             if (!playerTank) return;
@@ -10373,6 +10392,7 @@
             } else if (showCrosshair) drawTargetSymbol(ctx, cameraX, cameraY);
 
             renderSquadHUD();
+            drawTopDownXray();
             requestAnimationFrame(gameLoop);
         }
 
@@ -11068,7 +11088,7 @@
         let uiHudScale = 1, uiMenuScale = 1;
         const UI_MENU_IDS = ['main-sidebar', 'main-header', 'tab-garage', 'tab-techtree', 'tab-inspector', 'tab-modes', 'tab-settings']; // (the vehicle popup sizes itself: zoom would also scale its max-height)
         const UI_MENU_BOOST = 1.08, UI_HUD_BOOST = 1.05; // every card / window and its text is a touch bigger than the original design size
-        const UI_HUD_IDS = ['spawn-modal-card', 'battle-menu-card', 'leaderboard-card', 'hud-top-row', 'hud-speed-card', 'hud-footer', 'hud-capture-message'];
+        const UI_HUD_IDS = ['spawn-modal-card', 'battle-menu-card', 'leaderboard-card', 'hud-top-row', 'hud-speed-card', 'hud-topdown', 'hud-footer', 'hud-capture-message'];
         function applyUiScale() {
             const raw = Math.min(window.innerWidth / UI_REFERENCE_W, window.innerHeight / UI_REFERENCE_H);
             uiMenuScale = Math.max(UI_MENU_MIN_SCALE, Math.min(1, raw));
@@ -11441,19 +11461,24 @@ const R3D = (() => {
   }
 
   // ---- the x-ray card: its own small 3D scene, copied onto the HUD canvas ----
-  let xr = null;
-  function xray(t) {
+  let xr = null, xrCard = null, xrTop = null;
+  function xray(t, top) {
+    xr = top ? xrTop : xrCard;
     if (!xr) {
-      const r = new T.WebGLRenderer({ antialias: true, alpha: true }); r.setSize(512, 512, false);
-      xr = { r, cam: new T.PerspectiveCamera(30, 1, 0.5, 100) };
+      let r = (xrCard || xrTop || {}).r;   // one renderer serves both views
+      if (!r) { r = new T.WebGLRenderer({ antialias: true, alpha: true }); r.setSize(512, 512, false); }
+      xr = { r, cam: top ? new T.OrthographicCamera(-1, 1, 1, -1, 0.5, 100) : new T.PerspectiveCamera(30, 1, 0.5, 100) };
+      if (top) xrTop = xr; else xrCard = xr;
     }
     if (xr.tank !== t) {
       if (xr.scene) xr.scene.traverse(n => { if (n.geometry && !n.userData.sharedGeo) n.geometry.dispose(); });
       xr.tank = t; xr.scene = new T.Scene();
       xr.scene.add(new T.HemisphereLight(0xffffff, 0x555566, 1.15));
       xr.model = tankModel(t.spec, '#667', null, true); xr.inner = internals(t, false); xr.scene.add(xr.model, xr.inner);
-      const d = m(hullHW(t.spec)) * 4.9; xr.cam.position.set(d * 0.4, d * 0.62, d * 0.68); xr.cam.lookAt(0.3, 1.1, 0);
+      if (!top) { const d = m(hullHW(t.spec)) * 4.9; xr.cam.position.set(d * 0.4, d * 0.62, d * 0.68); xr.cam.lookAt(0.3, 1.1, 0); }
+      else xr.model.userData.bar.children[0].material = new T.MeshBasicMaterial({ color: 0x8fc4e8, transparent: true, opacity: 0.55, depthWrite: false });   // the barrel must read at this size
     }
+    if (top) aimTopCamera(t);
     const u = xr.model.userData;
     u.tur.rotation.y = getTurretStyle(t.spec) === 'casemate' ? -turretRel(t) : -((t.turretAngle === undefined ? t.angle : t.turretAngle) - (t.angle || 0));
     u.tracks.forEach((tr, i) => {
@@ -11480,28 +11505,125 @@ const R3D = (() => {
     xr.inner.userData.update(); xr.r.render(xr.scene, xr.cam);
     return xr.r.domElement;
   }
-  // Houses: walls and roof follow the hitbox outline exactly (the union of HOUSE_HITBOX_PARTS), red planks on the walls
-  let plankMat = null;
-  function plankMaterial() {
-    if (plankMat) return plankMat;
-    const c = document.createElement('canvas'); c.width = c.height = 64; const x = c.getContext('2d');
-    x.fillStyle = '#a8231c'; x.fillRect(0, 0, 64, 64); x.fillStyle = '#120605'; x.fillRect(0, 0, 5, 64);
-    const t = new T.CanvasTexture(c); t.wrapS = t.wrapT = T.RepeatWrapping;
-    return (plankMat = new T.MeshLambertMaterial({ map: t, side: T.DoubleSide }));
+  // Straight down on the tank, with "up" = the way the cursor is pointing. The zoom is fixed per tank (it fills the picture with the
+  // barrel stretched out ahead) and the picture is centred on hull + barrel, so it doesn't pulse as things turn.
+  function aimTopCamera(t) {
+    const spec = t.spec, u = xr.model.userData, cam = xr.cam;
+    const hl = hullShape(spec).h, hh = m(hullHH(spec)), pivot = u.tur.position.x, down = t.mods && t.mods.barrel.down;
+    const full = u.barLen, len = down ? m(14) : full;
+    u.bar.scale.y = len; u.bar.position.x = len / 2; if (u.brake) u.brake.visible = !down;
+    const rel = turretRel(t), view = sYaw - (t.angle || 0), ux = Math.cos(view), uz = Math.sin(view);
+    const pts = [[hl, hh], [hl, -hh], [-hl, hh], [-hl, -hh], [pivot + Math.cos(rel) * len, Math.sin(rel) * len]];
+    const up = pts.map(q => q[0] * ux + q[1] * uz), right = pts.map(q => -q[0] * uz + q[1] * ux);
+    const cu = (Math.max(...up) + Math.min(...up)) / 2, cr = (Math.max(...right) + Math.min(...right)) / 2;
+    const half = Math.max(hl + Math.max(hl, pivot + full), 2 * Math.hypot(hl, hh)) / 2 * 1.04;
+    cam.left = cam.bottom = -half; cam.right = cam.top = half; cam.updateProjectionMatrix();
+    const x = cu * ux - cr * uz, z = cu * uz + cr * ux;
+    cam.position.set(x, 40, z); cam.up.set(ux, 0, uz); cam.lookAt(x, 0, z);
+  }
+  // Houses: the walls follow the hitbox outline exactly (the union of HOUSE_HITBOX_PARTS), red planks as before, under pitched tiled roofs.
+  // The ridges never rise above HOUSE_HEIGHT_M, so what a shell hits is what is drawn.
+  let houseMats = null;
+  function houseMaterials() {
+    if (houseMats) return houseMats;
+    const canvasTex = paint => { const c = document.createElement('canvas'); c.width = c.height = 64; paint(c.getContext('2d'));
+      const t = new T.CanvasTexture(c); t.wrapS = t.wrapT = T.RepeatWrapping; t.anisotropy = 4; return t; };
+    const lam = o => new T.MeshLambertMaterial(Object.assign({ side: T.DoubleSide }, o));
+    const planks = canvasTex(x => { x.fillStyle = '#a8231c'; x.fillRect(0, 0, 64, 64); x.fillStyle = '#120605'; x.fillRect(0, 0, 5, 64); });
+    const tiles = canvasTex(x => {   // two staggered courses of roof tiles in the reds of the house picture
+      x.fillStyle = '#e63228'; x.fillRect(0, 0, 64, 64);
+      for (const [y, off] of [[0, 0], [32, 16]]) {
+        x.fillStyle = '#f5473a'; x.fillRect(0, y + 20, 64, 8); x.fillStyle = '#8c130f'; x.fillRect(0, y + 28, 64, 4);
+        x.fillStyle = '#b81d17'; for (let i = 0; i < 2; i++) x.fillRect(off + i * 32, y, 3, 28);
+      } });
+    return (houseMats = { wall: lam({ map: planks }), tile: lam({ map: tiles }), trim: lam({ color: '#e8ddc4' }), glass: lam({ color: '#27394a', emissive: '#0c141c' }),
+      door: lam({ color: '#4a2a17' }), stone: lam({ color: '#77736b' }), brick: lam({ color: '#7a3b2a' }), ridge: lam({ color: '#7d110d' }) });
   }
   function house(h) {
-    const g = new T.Group(), w = m(h.w), d = m(h.h), top = HOUSE_HEIGHT_M - 1.5, [A, B] = HOUSE_HITBOX_PARTS;
+    const g = new T.Group(), M = houseMaterials(), w = m(h.w), d = m(h.h), [A, B] = HOUSE_HITBOX_PARTS;
+    const EAVE = 4.3, MAX_RISE = HOUSE_HEIGHT_M - EAVE, OVER = 0.45;
+    const buf = {};   // one mesh per material
+    const sub = (p, q) => [p[0] - q[0], p[1] - q[1], p[2] - q[2]];
+    const norm = v => { const l = Math.hypot(...v) || 1; return v.map(c => c / l); };
+    const cross = (p, q) => [p[1] * q[2] - p[2] * q[1], p[2] * q[0] - p[0] * q[2], p[0] * q[1] - p[1] * q[0]];
+    // a flat convex face, turned so its front looks along `out`; the texture runs level across it and up its slope
+    function face(key, pts, out, su, sv) {
+      let n = norm(cross(sub(pts[1], pts[0]), sub(pts[2], pts[0])));
+      if (n[0] * out[0] + n[1] * out[1] + n[2] * out[2] < 0) { pts = pts.slice().reverse(); n = n.map(c => -c); }
+      const flat = Math.hypot(n[0], n[2]) < 1e-6, U = flat ? [1, 0, 0] : norm([n[2], 0, -n[0]]), V = cross(n, U);
+      const b = buf[key] || (buf[key] = { p: [], u: [] });
+      for (let i = 1; i + 1 < pts.length; i++) for (const q of [pts[0], pts[i], pts[i + 1]]) {
+        b.p.push(...q); b.u.push((q[0] * U[0] + q[2] * U[2]) / (su || 1), (q[0] * V[0] + q[1] * V[1] + q[2] * V[2]) / (sv || 1));
+      }
+    }
+    const beam = (p, q, t) => {   // ridge / hip cap
+      const o = new T.Mesh(unit.box, M.ridge), a = new T.Vector3(...p), c = new T.Vector3(...q);
+      o.userData.sharedGeo = true; o.position.copy(a).add(c).multiplyScalar(0.5); o.scale.set(t, t, a.distanceTo(c) + t / 2); o.lookAt(c); g.add(o);
+    };
+    const boxAt = (key, x0, x1, y0, y1, z0, z1) => {
+      face(key, [[x0, y0, z0], [x1, y0, z0], [x1, y1, z0], [x0, y1, z0]], [0, 0, -1]); face(key, [[x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1]], [0, 0, 1]);
+      face(key, [[x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [x0, y1, z0]], [-1, 0, 0]); face(key, [[x1, y0, z0], [x1, y0, z1], [x1, y1, z1], [x1, y1, z0]], [1, 0, 0]);
+      face(key, [[x0, y1, z0], [x1, y1, z0], [x1, y1, z1], [x0, y1, z1]], [0, 1, 0]);
+    };
+
+    // ---- walls, stone footing, corner boards, windows and the front door ----
     const pts = [[A.x0, A.y0], [A.x1, A.y0], [A.x1, A.y1], [B.x1, B.y0], [B.x1, B.y1], [B.x0, B.y1], [B.x0, B.y0], [A.x0, A.y1]].map(q => [q[0] * w, q[1] * d]);
-    const pos = [], uv = [];
+    const doorX = (B.x0 + B.x1) / 2 * w, frontZ = B.y1 * d;
     pts.forEach((a, i) => {
-      const b = pts[(i + 1) % pts.length], n = Math.max(1, Math.round(Math.hypot(b[0] - a[0], b[1] - a[1]) / 0.6));   // planks about 0.6 m wide
-      for (const [q, y, u] of [[a, 0, 0], [b, 0, n], [b, top, n], [a, 0, 0], [b, top, n], [a, top, 0]]) { pos.push(q[0], y, q[1]); uv.push(u, y / top); }
+      const b = pts[(i + 1) % pts.length], L = Math.hypot(b[0] - a[0], b[1] - a[1]); if (L < 0.01) return;
+      const tx = (b[0] - a[0]) / L, tz = (b[1] - a[1]) / L, out = [tz, 0, -tx];
+      const at = (s, y, off) => [a[0] + tx * s + out[0] * off, y, a[1] + tz * s + out[2] * off];
+      const panel = (key, s0, s1, y0, y1, off, su) => face(key, [at(s0, y0, off), at(s1, y0, off), at(s1, y1, off), at(s0, y1, off)], out, su, EAVE);
+      panel('wall', 0, L, 0, EAVE, 0, 0.6);                      // planks about 0.6 m wide
+      panel('stone', -0.08, L + 0.08, -1, 0.45, 0.08);           // reaches into the ground so slopes leave no gap
+      panel('trim', 0, L, EAVE - 0.22, EAVE, 0.05);
+      panel('trim', 0, 0.2, 0.45, EAVE, 0.06); panel('trim', L - 0.2, L, 0.45, EAVE, 0.06);
+      const front = Math.abs(a[1] - frontZ) < 0.01 && Math.abs(b[1] - frontZ) < 0.01;
+      const n = L > 3 ? Math.max(1, Math.floor(L / 3.4)) : 0;
+      for (let k = 0; k < n; k++) {
+        const s = (k + 0.5) * L / n;
+        if (front && Math.abs(a[0] + tx * s - doorX) < 1.8) continue;
+        panel('trim', s - 0.75, s + 0.75, 1.25, 2.95, 0.07); panel('glass', s - 0.6, s + 0.6, 1.4, 2.8, 0.1);
+        panel('trim', s - 0.05, s + 0.05, 1.4, 2.8, 0.12); panel('trim', s - 0.6, s + 0.6, 2.05, 2.15, 0.12);
+      }
+      if (front) { const s = (doorX - a[0]) / tx; panel('trim', s - 0.95, s + 0.95, 0, 2.95, 0.11); panel('door', s - 0.75, s + 0.75, 0, 2.75, 0.14);
+        panel('trim', s + 0.4, s + 0.55, 1.3, 1.45, 0.16); }
     });
-    const wg = new T.BufferGeometry(); wg.setAttribute('position', new T.Float32BufferAttribute(pos, 3)); wg.setAttribute('uv', new T.Float32BufferAttribute(uv, 2)); wg.computeVertexNormals();
-    g.add(new T.Mesh(wg, plankMaterial()));
-    const roof = () => { const geo = new T.ShapeGeometry(new T.Shape(pts.map(q => new T.Vector2(q[0], -q[1])))), at = geo.attributes.position, u = geo.attributes.uv;
-      for (let i = 0; i < at.count; i++) u.setXY(i, at.getX(i) / w + 0.5, at.getY(i) / d + 0.5); return geo; };
-    for (const [mt, y] of [[mat('#8f1d17'), top], [roofMat, top + 0.02]]) { const r = new T.Mesh(roof(), mt); r.rotation.x = -Math.PI / 2; r.position.y = y; g.add(r); }
+
+    // ---- main roof: hip roofs like the picture. Deep houses get several side by side so each keeps a real pitch ----
+    const x0 = A.x0 * w, x1 = A.x1 * w, z0 = A.y0 * d, depth = (A.y1 - A.y0) * d;
+    const bays = Math.max(1, Math.round(depth / 13)), bd = depth / bays;
+    const rise = Math.min(MAX_RISE, bd / 2 * 0.75);
+    for (let i = 0; i < bays; i++) {
+      const za = z0 + i * bd, zb = za + bd, slope = rise / (bd / 2), ye = EAVE - OVER * slope, top = EAVE + rise, zm = (za + zb) / 2;
+      const X0 = x0 - OVER, X1 = x1 + OVER, Z0 = za - OVER, Z1 = zb + OVER, inset = Math.min((X1 - X0) * 0.45, (Z1 - Z0) / 2);
+      const c = [[X0, ye, Z0], [X1, ye, Z0], [X1, ye, Z1], [X0, ye, Z1]], r0 = [X0 + inset, top, zm], r1 = [X1 - inset, top, zm];
+      face('tile', [c[0], c[1], r1, r0], [0, 1, -1], 1.2, 1.2); face('tile', [c[2], c[3], r0, r1], [0, 1, 1], 1.2, 1.2);
+      face('tile', [c[3], c[0], r0], [-1, 1, 0], 1.2, 1.2); face('tile', [c[1], c[2], r1], [1, 1, 0], 1.2, 1.2);
+      beam(r0, r1, 0.3); beam(c[0], r0, 0.2); beam(c[3], r0, 0.2); beam(c[1], r1, 0.2); beam(c[2], r1, 0.2);
+      // a brick chimney through the back slope
+      if (i === 0) { const cx = x0 + (x1 - x0) * 0.74, cz = za + bd * 0.3;
+        boxAt('brick', cx - 0.45, cx + 0.45, EAVE, top + 0.35, cz - 0.45, cz + 0.45); boxAt('stone', cx - 0.55, cx + 0.55, top + 0.35, top + 0.55, cz - 0.55, cz + 0.55); }
+    }
+    // ---- front wing: gabled roof(s) running into the main roof, with plank gable ends ----
+    const bx0 = B.x0 * w, bx1 = B.x1 * w, gables = Math.max(1, Math.round((bx1 - bx0) / 10)), gw = (bx1 - bx0) / gables;
+    const zBack = A.y1 * d - bd / 2;   // the ridge of the front-most main roof
+    for (let i = 0; i < gables; i++) {
+      const xa = bx0 + i * gw, xb = xa + gw, xm = (xa + xb) / 2, gr = Math.min(rise * 0.92, gw / 2 * 0.75), slope = gr / (gw / 2), top = EAVE + gr;
+      const ye = EAVE - OVER * slope, zf = frontZ + OVER, xl = xa - (i === 0 ? OVER : 0), xr = xb + (i === gables - 1 ? OVER : 0);
+      const yl = i === 0 ? ye : EAVE, yr = i === gables - 1 ? ye : EAVE;
+      face('tile', [[xl, yl, zBack], [xl, yl, zf], [xm, top, zf], [xm, top, zBack]], [-1, 1, 0], 1.2, 1.2);
+      face('tile', [[xr, yr, zBack], [xr, yr, zf], [xm, top, zf], [xm, top, zBack]], [1, 1, 0], 1.2, 1.2);
+      face('wall', [[xa, EAVE, frontZ], [xb, EAVE, frontZ], [xm, top, frontZ]], [0, 0, 1], 0.6, EAVE);
+      beam([xm, top, zBack], [xm, top, zf], 0.28); beam([xl, yl, zf], [xm, top, zf], 0.2); beam([xr, yr, zf], [xm, top, zf], 0.2);
+      if (gr > 1.3) { const y = EAVE + gr * 0.18, s = gr * 0.2;   // attic window
+        face('trim', [[xm - s - 0.1, y - 0.1, frontZ + 0.05], [xm + s + 0.1, y - 0.1, frontZ + 0.05], [xm + s + 0.1, y + s * 2 + 0.1, frontZ + 0.05], [xm - s - 0.1, y + s * 2 + 0.1, frontZ + 0.05]], [0, 0, 1]);
+        face('glass', [[xm - s, y, frontZ + 0.08], [xm + s, y, frontZ + 0.08], [xm + s, y + s * 2, frontZ + 0.08], [xm - s, y + s * 2, frontZ + 0.08]], [0, 0, 1]); }
+    }
+    for (const key in buf) {
+      const geo = new T.BufferGeometry(); geo.setAttribute('position', new T.Float32BufferAttribute(buf[key].p, 3)); geo.setAttribute('uv', new T.Float32BufferAttribute(buf[key].u, 2));
+      geo.computeVertexNormals(); g.add(new T.Mesh(geo, M[key]));
+    }
     return g;
   }
   // Half-track truck: steering wheels in front, tracks under the cargo bed. Built facing +x, metres, for a 6.16 m TRUCK_LENGTH_M.
@@ -11688,7 +11810,7 @@ const R3D = (() => {
   // camT = where the camera is wanted: 0 (third person) ... 1 (commander), never beyond either; cb glides towards it
   let camT = 0, cb = 0;
   // commander camera: halfway between the binoculars' height and the turret roof, and a little behind (along the way the view faces)
-  const CMDR_DROP = 0.65 / 2, CMDR_BACK = 1.0;
+  const CMDR_DROP = 0.65 / 2 - 0.1, CMDR_BACK = 1.0;
   const cmdrPos = (p, dir) => { const v = binoPos(p), h = Math.hypot(dir.x, dir.z) || 1; v.y -= CMDR_DROP; v.x -= dir.x / h * CMDR_BACK; v.z -= dir.z / h * CMDR_BACK; return v; };
   const tpPos = (p, dir) => farPos(p, dir).lerp(cmdrPos(p, dir), cb);
   // camera angles that put the centre of the view on a world point, from where the camera will be in that mode
@@ -12172,8 +12294,122 @@ const R3D = (() => {
   function drawGround(solid) {
     if (ground.userData.waves !== waves) shapeGround();
     hills.forEach(k => solid(get(k, () => hillMesh(k))));
-    coverBlocks.forEach(b => solid(get(b, () => { const o = new T.Mesh(unit.box, new T.MeshLambertMaterial({ color: b.color })); o.userData.own = o.userData.sharedGeo = true;
-      o.scale.set(2 * b.hw, b.h + 0.4, 2 * b.hl); o.position.set(m(b.x), terrainH(b.x, b.y) + b.h / 2 - 0.2, m(b.y)); o.rotation.y = -b.a; return o; })));
+    coverBlocks.forEach(b => solid(get(b, () => concreteBlock(b))));
+  }
+  // ---- concrete cover: weathered precast blocks with rounded, chipped edges and steel lifting loops. Same footprint and height as the hitbox ----
+  const hash = (x, y, z) => { const v = Math.sin(x * 127.1 + y * 311.7 + z * 74.7) * 43758.5453; return v - Math.floor(v); };
+  const canvasMap = (size, paint) => { const c = document.createElement('canvas'); c.width = c.height = size; paint(c.getContext('2d'), size);
+    const t = new T.CanvasTexture(c); t.wrapS = t.wrapT = T.RepeatWrapping; t.anisotropy = 4; return t; };
+  let concreteMap = null, loopMat = null, loopGeo = null;
+  const concreteTexture = () => concreteMap || (concreteMap = canvasMap(256, (x, S) => {
+    x.fillStyle = '#d4d1c9'; x.fillRect(0, 0, S, S);
+    const dot = (n, r0, r1, col) => { x.fillStyle = col; for (let i = 0; i < n; i++) { x.beginPath(); x.arc(Math.random() * S, Math.random() * S, r0 + Math.random() * (r1 - r0), 0, 7); x.fill(); } };
+    dot(60, 10, 34, 'rgba(95,90,78,0.07)'); dot(30, 10, 28, 'rgba(255,255,250,0.10)');   // blotches
+    dot(2600, 0.5, 1.4, 'rgba(70,66,60,0.35)'); dot(1400, 0.5, 1.2, 'rgba(255,255,255,0.45)');   // aggregate grain
+    dot(90, 1.2, 2.8, 'rgba(45,42,38,0.55)');   // air pores
+    x.strokeStyle = 'rgba(50,46,40,0.45)'; x.lineWidth = 1;
+    for (let i = 0; i < 4; i++) { let a = Math.random() * S, b = Math.random() * S; x.beginPath(); x.moveTo(a, b); for (let k = 0; k < 7; k++) { a += (Math.random() - 0.3) * 14; b += Math.random() * 12; x.lineTo(a, b); } x.stroke(); }   // cracks
+    for (let i = 0; i < 22; i++) { const a = Math.random() * S, b = Math.random() * S, g = x.createLinearGradient(0, b, 0, b + 70); g.addColorStop(0, 'rgba(80,68,50,0.22)'); g.addColorStop(1, 'rgba(80,68,50,0)'); x.fillStyle = g; x.fillRect(a, b, 2 + Math.random() * 6, 70); }   // rain streaks
+  }));
+  function roughBox(w, h, l, seed) {
+    const geo = new T.BoxGeometry(w, h, l, 7, 9, Math.max(8, Math.round(l * 6))), P = geo.attributes.position, N = geo.attributes.normal, uv = geo.attributes.uv;
+    const half = [w / 2, h / 2, l / 2], R = 0.09, col = [];
+    for (let i = 0; i < P.count; i++) {
+      const v = [P.getX(i), P.getY(i), P.getZ(i)], n = [N.getX(i), N.getY(i), N.getZ(i)];
+      // texture by the face's own axes, in metres
+      const u = Math.abs(n[0]) > 0.5 ? v[2] : v[0], t = Math.abs(n[1]) > 0.5 ? v[2] : v[1];
+      uv.setXY(i, (u + seed * 7) / 2.2, (t + seed * 3) / 2.2);
+      const core = v.map((c, a) => Math.max(-half[a] + R, Math.min(half[a] - R, c))), d = v.map((c, a) => c - core[a]), len = Math.hypot(...d);
+      const edges = v.filter((c, a) => half[a] - Math.abs(c) < R).length;
+      const chip = edges > 1 && hash(v[0] + seed, v[1], v[2]) > 0.72 ? 0.02 + 0.07 * hash(v[2], v[0] + seed, v[1]) : 0;   // knocked-off edges and corners
+      const out = v.map((c, a) => core[a] + (len ? d[a] / len * R : 0) - Math.sign(d[a]) * chip + (hash(c + seed, v[(a + 1) % 3], v[(a + 2) % 3]) - 0.5) * 0.012);
+      P.setXYZ(i, out[0], out[1], out[2]);
+      const up = (v[1] + h / 2) / h, grime = Math.min(1, 0.5 + up * 1.4 + 0.18 * hash(v[0], v[1] + seed, v[2])) * (chip ? 0.82 : 1);   // dirt splashed up from the ground
+      col.push(grime, grime * (up < 0.3 ? 0.97 : 1), grime * (up < 0.3 ? 0.9 : 0.99));
+    }
+    geo.setAttribute('color', new T.Float32BufferAttribute(col, 3)); geo.computeVertexNormals(); return geo;
+  }
+  function concreteBlock(b) {
+    const g = new T.Group(), base = terrainH(b.x, b.y), H = b.h + 0.4, L = 2 * b.hl, n = L > 5 ? 3 : 2, gap = 0.06, seg = (L - gap * (n - 1)) / n;
+    if (!loopMat) { loopMat = new T.MeshLambertMaterial({ color: '#5a3b28' }); loopGeo = new T.TorusGeometry(0.11, 0.022, 6, 12, Math.PI); }
+    const tint = new T.Color(b.color).lerp(new T.Color('#d8d4cb'), 0.55);
+    for (let i = 0; i < n; i++) {
+      const seed = hash(b.x, b.y, i), z = -L / 2 + seg / 2 + i * (seg + gap);
+      const o = new T.Mesh(roughBox(2 * b.hw, H, seg, seed), new T.MeshLambertMaterial({ map: concreteTexture(), color: tint.clone().multiplyScalar(0.92 + seed * 0.16), vertexColors: true }));
+      o.userData.own = true; o.position.set(0, H / 2, z); g.add(o);
+      const loop = shared(new T.Mesh(loopGeo, loopMat)); loop.rotation.y = Math.PI / 2; loop.position.set(0, H - 0.01, z); g.add(loop);
+    }
+    g.position.set(m(b.x), base - 0.4, m(b.y)); g.rotation.y = -b.a; return g;
+  }
+  // ---- bushes: scenery only. Nothing tests against them (no sight, shell, rangefinder or driving checks), and they stay low ----
+  const BUSH_CELL_M = 200, BUSH_DRAW_M = 800;
+  let bushFor = null, bushCells = [], bushKit = null;
+  function buildBushKit() {
+    const leaves = canvasMap(256, (x, S) => {   // a spray of small leaves on twigs
+      x.strokeStyle = '#4a3823'; x.lineWidth = 3;
+      for (let i = 0; i < 14; i++) { x.beginPath(); x.moveTo(S / 2, S * 0.6); x.quadraticCurveTo(S / 2 + (Math.random() - 0.5) * 90, S / 2, S / 2 + (Math.random() - 0.5) * 200, S / 2 + (Math.random() - 0.6) * 190); x.stroke(); }
+      for (let i = 0; i < 620; i++) {
+        const a = Math.random() * 6.283, r = Math.pow(Math.random(), 0.6) * S * 0.45, px = S / 2 + Math.cos(a) * r, py = S / 2 + Math.sin(a) * r * 0.92, light = 20 + 24 * Math.random() + 14 * (1 - py / S);
+        x.fillStyle = `hsl(${70 + Math.random() * 45},${38 + Math.random() * 22}%,${light}%)`;
+        x.save(); x.translate(px, py); x.rotate(Math.random() * 6.283); x.beginPath(); x.ellipse(0, 0, 8 + Math.random() * 4, 4 + Math.random() * 2, 0, 0, 7); x.fill(); x.restore();
+      } });
+    const mat0 = new T.MeshLambertMaterial({ map: leaves, alphaTest: 0.35, vertexColors: true });
+    // three shapes of bush, each a bundle of leaf sprays about 1 m tall; normals point out of the bush so it shades as one rounded mass
+    const shapes = [0, 1, 2].map(() => {
+      const pos = [], nor = [], uv = [], col = [];
+      for (let i = 0; i < 18; i++) {
+        const a = i * 2.4 + Math.random(), r = i < 4 ? Math.random() * 0.2 : 0.25 + Math.random() * 0.35;
+        const c = new T.Vector3(Math.cos(a) * r, 0.22 + Math.random() * (0.62 - r * 0.5), Math.sin(a) * r);
+        const q = new T.Quaternion().setFromEuler(new T.Euler((Math.random() - 0.5) * 1.3, Math.random() * 6.283, (Math.random() - 0.5) * 0.8)), s = 0.26 + Math.random() * 0.14;
+        const v = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(k => new T.Vector3(k[0] * s, k[1] * s, 0).applyQuaternion(q).add(c));
+        for (const order of [[0, 1, 2, 0, 2, 3], [0, 2, 1, 0, 3, 2]]) for (const k of order) {   // both sides
+          const p = v[k], n = new T.Vector3(p.x, p.y - 0.15, p.z).normalize(); n.y += 0.5; n.normalize();
+          pos.push(p.x, Math.max(0, p.y), p.z); nor.push(n.x, n.y, n.z); uv.push(k === 1 || k === 2 ? 1 : 0, k > 1 ? 1 : 0);
+          const shade = 0.65 + Math.min(1, Math.max(0, p.y)) * 0.55; col.push(shade, shade, shade);
+        }
+      }
+      const geo = new T.BufferGeometry();
+      [['position', pos, 3], ['normal', nor, 3], ['uv', uv, 2], ['color', col, 3]].forEach(([k, a, n]) => geo.setAttribute(k, new T.Float32BufferAttribute(a, n)));
+      return geo;
+    });
+    return { mat: mat0, shapes };
+  }
+  function plantBushes() {
+    bushCells.forEach(c => { scene.remove(c.group); c.group.children.forEach(o => o.geometry.dispose()); });
+    bushCells = []; bushFor = mapObstacles;
+    const kit = bushKit || (bushKit = buildBushKit()), B = MAP_BOUNDS, cells = new Map(), rnd = (a, b) => a + Math.random() * (b - a);
+    const free = (x, y) => Math.abs(y) > 10 &&   // metres; off the convoy road, out of houses and concrete
+      mapObstacles.every(h => Math.hypot(m(h.x) - x, m(h.y) - y) > m(Math.hypot(h.w, h.h)) * 0.45 + 1.5) && coverBlocks.every(b => Math.hypot(m(b.x) - x, m(b.y) - y) > 5);
+    const STEP = 32;   // one spot per 32 m square: a lone bush or a small clump, some squares left bare
+    for (let gx = m(B.minX); gx < m(B.maxX); gx += STEP) for (let gz = m(B.minY); gz < m(B.maxY); gz += STEP) {
+      if (Math.random() < 0.3) continue;
+      const cx = gx + rnd(0, STEP), cz = gz + rnd(0, STEP), count = Math.random() < 0.55 ? 1 : 2 + Math.floor(Math.random() * 3);
+      for (let i = 0; i < count; i++) {
+        const x = cx + (i ? rnd(-2.2, 2.2) : 0), z = cz + (i ? rnd(-2.2, 2.2) : 0); if (!free(x, z)) continue;
+        const key = Math.floor(x / BUSH_CELL_M) + ',' + Math.floor(z / BUSH_CELL_M);
+        if (!cells.has(key)) cells.set(key, [[], [], []]);
+        cells.get(key)[Math.floor(Math.random() * 3)].push({ x, z, s: rnd(0.9, 1.3) * (i ? 0.75 : 1), r: rnd(0, 6.283) });
+      }
+    }
+    const dummy = new T.Object3D(), tint = new T.Color();
+    cells.forEach((lists, key) => {
+      const [i, j] = key.split(',').map(Number), mid = new T.Vector3((i + 0.5) * BUSH_CELL_M, 10, (j + 0.5) * BUSH_CELL_M), group = new T.Group();
+      lists.forEach((list, k) => {
+        if (!list.length) return;
+        const geo = kit.shapes[k].clone(); geo.boundingSphere = new T.Sphere(mid, BUSH_CELL_M);   // so off-screen cells are skipped
+        const mesh = new T.InstancedMesh(geo, kit.mat, list.length);
+        list.forEach((q, n) => {
+          dummy.position.set(q.x, terrainH(q.x * M2PX, q.z * M2PX) - 0.06, q.z); dummy.rotation.y = q.r; dummy.scale.set(q.s * 1.15, q.s, q.s * 1.15); dummy.updateMatrix();
+          mesh.setMatrixAt(n, dummy.matrix); mesh.setColorAt(n, tint.setHSL(0.14 + Math.random() * 0.12, 0.25, 0.72 + Math.random() * 0.2));
+        });
+        group.add(mesh);
+      });
+      scene.add(group); bushCells.push({ group, mid });
+    });
+  }
+  function drawBushes() {
+    if (bushFor !== mapObstacles) plantBushes();
+    bushCells.forEach(c => { c.group.visible = Math.hypot(c.mid.x - cam.position.x, c.mid.z - cam.position.z) < BUSH_DRAW_M; });
   }
   function render() {
     const w = gc.clientWidth, h = gc.clientHeight, p = playerTank;
@@ -12183,6 +12419,7 @@ const R3D = (() => {
     seen.clear();
     const solid = o => { o.userData.solid = true; return o; };
     drawGround(solid);
+    drawBushes();
     mapObstacles.forEach(o => solid(place(get(o, () => house(o)), o)));
     convoyTrucks.forEach(k => { if (truckTeam() === 'ally' || k.visAlpha > 0.01) { const o = solid(place(get(k, truck), k)); rollTruck(o, k); if (k.destroyed) charTruck(o); } });
     const col = (u, f) => (u.camo || f).fill;
@@ -12329,9 +12566,10 @@ const R3D = (() => {
     if (a > 0) reticle(ctx, { x: cx, y: cy, r: 13 }, gp, a);
     if (vis) {
       const R = 13; ctx.save(); ctx.lineWidth = 3; ctx.lineCap = 'butt';
-      ctx.strokeStyle = isReloading ? '#f59e0b' : !loadedShellName ? '#9ca3af' : '#22c55e';
+      const noFire = !canFireGun(p) || (!isReloading && !loadedShellName);   // broken gun / breech, no gunner, extinguishing, or out of ammo
+      ctx.strokeStyle = noFire ? '#ef4444' : isReloading ? '#f59e0b' : '#22c55e';
       ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI * 2); ctx.stroke();
-      if (isReloading && reloadTotal > 0) {   // green progress, from the top and clockwise
+      if (!noFire && isReloading && reloadTotal > 0) {   // green progress, from the top and clockwise
         const prog = Math.min(1, Math.max(0, 1 - reloadRemaining / reloadTotal));
         ctx.strokeStyle = '#22c55e'; ctx.beginPath(); ctx.arc(cx, cy, R, -Math.PI / 2, -Math.PI / 2 + prog * Math.PI * 2); ctx.stroke();
       }
@@ -12415,7 +12653,7 @@ const R3D = (() => {
     dp.t = now; dp.r.render(dp.sc, dp.cam);
   }
   requestAnimationFrame(depotFrame);
-  return { viewYaw: () => sYaw, freeStart, freeEnd, xray, armor: { HULL, hullOf, run, slope, turretHeight },  update, render, cross, scope, toggleSniper, toggleZoom, toggleBinos, zoomStep, extraDropTan, rangefind, aimSync, gunPitch, dropMult, inBinos: () => binos, lock: () => { const r = gc.requestPointerLock(); if (r && r.catch) r.catch(() => {}); } };
+  return { viewYaw: () => sYaw, freeStart, freeEnd, xray, xrayTop: t => xray(t, true), armor: { HULL, hullOf, run, slope, turretHeight },  update, render, cross, scope, toggleSniper, toggleZoom, toggleBinos, zoomStep, extraDropTan, rangefind, aimSync, gunPitch, dropMult, inBinos: () => binos, lock: () => { const r = gc.requestPointerLock(); if (r && r.catch) r.catch(() => {}); } };
 })();;
 </script>
 </body>
