@@ -2465,6 +2465,7 @@
             ctx.beginPath(); ctx.arc(tx(cx), ty(cy), CP_RADIUS_M * M2PX * sc, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
             if (!awaitingRespawn) return;
             const dot = (t, color) => { ctx.beginPath(); ctx.arc(tx(t.x), ty(t.y), 6, 0, Math.PI * 2); ctx.fillStyle = color; ctx.fill(); };
+            convoyTrucks.forEach(t => { ctx.fillStyle = t.destroyed ? '#6b7280' : currentMissionType === 'escort' ? UNIT.team : UNIT.enemy; ctx.fillRect(tx(t.x) - 5, ty(t.y) - 5, 10, 10); });
             enemyTanks.forEach(e => { if (e.visible !== false) dot(e, UNIT.enemy); });
             aiAlliedTeam.forEach(a => dot(a, UNIT.team));
             aiSquadmates.forEach(a => dot(a, UNIT.platoon));
@@ -7535,72 +7536,64 @@
             return rects;
         }
 
-        // Plans a route from (startX, startY) heading startAngle to the edge of the point `goal`. Returns waypoints or null.
-        function planConvoyRoute(startX, startY, startAngle, goal, rects) {
-            const cell = CONVOY_CELL_M * M2PX;
-            const minX = Math.max(MAP_BOUNDS.minX + cell * 3, Math.min(startX, goal.x) - 40 * M2PX);
-            const maxX = Math.min(MAP_BOUNDS.maxX - cell * 3, goal.x + goal.r + 80 * M2PX);
-            const minY = Math.max(MAP_BOUNDS.minY + cell * 3, Math.min(startY, goal.y) - 180 * M2PX);
-            const maxY = Math.min(MAP_BOUNDS.maxY - cell * 3, Math.max(startY, goal.y) + 180 * M2PX);
-            const ixMin = Math.floor((minX - startX) / cell), ixMax = Math.ceil((maxX - startX) / cell);
-            const iyMin = Math.floor((minY - startY) / cell), iyMax = Math.ceil((maxY - startY) / cell);
-            const GW = ixMax - ixMin + 1, GH = iyMax - iyMin + 1;
-            if (GW < 2 || GH < 2) return null;
-            const cellX = ix => startX + ix * cell, cellY = iy => startY + iy * cell;
-            const idx = (ix, iy) => (iy - iyMin) * GW + (ix - ixMin);
-
-            // blocked cells: too close to an obstacle
-            const blocked = new Uint8Array(GW * GH);
-            const softCost = new Float32Array(GW * GH); // extra cost for driving closer to an obstacle than we'd like
-            for (const r of rects) {
-                const soft = Math.max(r.soft || 0, r.clearance);
-                const reach = Math.hypot(r.hw, r.hh) + soft;
-                const lox = Math.floor((r.x - reach - startX) / cell), hix = Math.ceil((r.x + reach - startX) / cell);
-                const loy = Math.floor((r.y - reach - startY) / cell), hiy = Math.ceil((r.y + reach - startY) / cell);
-                for (let iy = Math.max(iyMin, loy); iy <= Math.min(iyMax, hiy); iy++) {
-                    for (let ix = Math.max(ixMin, lox); ix <= Math.min(ixMax, hix); ix++) {
-                        const dd = distPointToRect(r, cellX(ix), cellY(iy));
-                        if (dd < r.clearance) blocked[idx(ix, iy)] = 1;
-                        else if (dd < soft) softCost[idx(ix, iy)] = Math.max(softCost[idx(ix, iy)], CONVOY_SOFT_COST * (soft - dd) / Math.max(1, soft - r.clearance));
+        // ---- the convoy never leaves the main road for good: it only sidesteps a blockage, then rejoins ----
+        let convoyPath = [], convoyRects = null, convoyDetours = [], convoyStubborn = [], convoyStall = 0, convoyDetourT = 0;
+        const detourEase = u => { u = Math.max(0, Math.min(1, u)); return u * u * (3 - 2 * u); };
+        function shiftAt(s) {   // sideways distance from the road's lanes at route distance s
+            let best = 0;
+            for (const q of convoyDetours) { const v = q.d * detourEase(1 - (Math.abs(s - q.s) - 14 * M2PX) / (22 * M2PX)); if (Math.abs(v) > Math.abs(best)) best = v; }
+            return best;
+        }
+        function truckPose(t, s) {
+            const p = routePoint(t.route, s), n = p.angle + Math.PI / 2, ds = s - t.s, had = t.shift || 0, room = Math.abs(ds) * 0.5;
+            const shift = had + Math.max(-room, Math.min(room, shiftAt(s) - had));   // trucks only move sideways by driving
+            const slant = Math.abs(ds) > 0.001 ? Math.atan((shift - had) / ds) : (t.slant || 0);
+            return { x: p.x + Math.cos(n) * (t.off + shift) + (t.pdx || 0), y: p.y + Math.sin(n) * (t.off + shift) + (t.pdy || 0), angle: p.angle + slant, shift, slant };
+        }
+        function updateDetours(dt, driving) {
+            convoyDetourT -= dt;
+            convoyStubborn = convoyStubborn.filter(q => !q.tank.dead && Math.hypot(q.tank.x - q.x, q.tank.y - q.y) < 5 * M2PX);
+            const blocks = [];
+            const add = (o, hl, hw) => {
+                let best = null, bd = 30 * M2PX;
+                for (const q of convoyPath) { const d = Math.hypot(o.x - q.x, o.y - q.y); if (d < bd) { bd = d; best = q; } }
+                if (!best) return;
+                const rel = (o.angle || 0) - best.angle, r = Math.abs(Math.cos(rel)) * hw + Math.abs(Math.sin(rel)) * hl;
+                const lat = -Math.sin(best.angle) * (o.x - best.x) + Math.cos(best.angle) * (o.y - best.y);
+                if (Math.abs(lat) < CONVOY_LANE_Y_M * M2PX + truckHitHW() + r) blocks.push({ o, s: best.s, lat, r, angle: best.angle });
+            };
+            tankWrecks.forEach(w => add(w, hullHW(w.spec), hullHH(w.spec)));
+            convoyTrucks.forEach(k => { if (k.destroyed) add(k, truckHitHL(), truckHitHW()); });
+            convoyStubborn.forEach(q => add(q.tank, hullHW(q.tank.spec), hullHH(q.tank.spec)));
+            const lanes = [-CONVOY_LANE_Y_M * M2PX, CONVOY_LANE_Y_M * M2PX], hw = truckHitHW();
+            convoyRects = convoyRects || getStaticObstacleRects().filter(r => r.clearance !== 8 * M2PX);   // houses only; built on first use, after the map exists
+            const open = (s, d) => {   // no house or deep water beside this stretch of road at that offset
+                for (const q of convoyPath) {
+                    if (Math.abs(q.s - s) > 24 * M2PX) continue;
+                    for (const lane of lanes) {
+                        const x = q.x - Math.sin(q.angle) * (lane + d), y = q.y + Math.cos(q.angle) * (lane + d);
+                        if (Math.abs(x / M2PX - 650) < 28) { if (Math.abs(y / M2PX - NW.CY) * M2PX + hw > NW.BR.hw * M2PX) return false; }
+                        else if (convoyRects.some(r => distPointToRect(r, x, y) < hw + M2PX)) return false;
                     }
                 }
-            }
-            // the start is always allowed (the convoy is already there)
-            for (let dy = -3; dy <= 3; dy++) for (let dx = -3; dx <= 3; dx++) if (ix0ok(dx, dy)) blocked[idx(dx, dy)] = 0;
-            function ix0ok(ix, iy) { return ix >= ixMin && ix <= ixMax && iy >= iyMin && iy <= iyMax; }
-
-            const goalR = goal.r + 8 * M2PX, N = GW * GH;
-            const g = new Float32Array(N).fill(Infinity), parent = new Int32Array(N).fill(-1), closed = new Uint8Array(N);
-            const heap = [];
-            const push = (f, v) => { let i = heap.push([f, v]) - 1; while (i > 0) { const p = (i - 1) >> 1; if (heap[p][0] <= heap[i][0]) break; [heap[p], heap[i]] = [heap[i], heap[p]]; i = p; } };
-            const pop = () => { const top = heap[0], last = heap.pop(); if (heap.length) { heap[0] = last; for (let i = 0;;) { let m = i; for (const c of [2 * i + 1, 2 * i + 2]) if (c < heap.length && heap[c][0] < heap[m][0]) m = c; if (m === i) break; [heap[m], heap[i]] = [heap[i], heap[m]]; i = m; } } return top[1]; };
-            const hx = Math.cos(startAngle), hy = Math.sin(startAngle), start = idx(0, 0);
-            g[start] = 0; push(0, start);
-            let end = -1;
-            while (heap.length) {
-                const v = pop();
-                if (closed[v]) continue;
-                closed[v] = 1;
-                const ix = v % GW + ixMin, iy = Math.floor(v / GW) + iyMin;
-                if (Math.hypot(cellX(ix) - goal.x, cellY(iy) - goal.y) <= goalR) { end = v; break; }
-                for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
-                    const nx = ix + dx, ny = iy + dy;
-                    if ((!dx && !dy) || !ix0ok(nx, ny) || blocked[idx(nx, ny)]) continue;
-                    if (v === start && dx * hx + dy * hy <= 0) continue; // half-track: must pull away forwards
-                    const n = idx(nx, ny), c = g[v] + Math.hypot(dx, dy) * (1 + softCost[n]);
-                    if (c < g[n]) { g[n] = c; parent[n] = v; push(c + Math.max(0, Math.hypot(cellX(nx) - goal.x, cellY(ny) - goal.y) - goalR) / cell, n); }
+                return true;
+            };
+            const found = [];
+            for (const b of blocks) {
+                const near = blocks.filter(c => Math.abs(c.s - b.s) < 30 * M2PX);
+                let d = null;
+                for (let i = 1; i <= 32 && d === null; i++) {
+                    const c = (i % 2 ? 1 : -1) * Math.ceil(i / 2) * M2PX;
+                    if (near.every(q => lanes.every(lane => Math.abs(lane + c - q.lat) >= hw + q.r + 0.5 * M2PX)) && open(b.s, c)) d = c;
+                }
+                if (d !== null) found.push({ s: b.s, d });
+                else if (driving && convoyTrucks.some(k => !k.destroyed && Math.hypot(k.x - b.o.x, k.y - b.o.y) < 14 * M2PX)) {
+                    // no way round (the bridge, say): the trucks shoulder the obstacle aside
+                    const side = b.lat < 0 ? -1 : 1, step = 3 * M2PX * dt * side;
+                    b.o.x -= Math.sin(b.angle) * step; b.o.y += Math.cos(b.angle) * step;
                 }
             }
-            if (end < 0) return null;
-            const pts = [];
-            for (let v = end; v >= 0; v = parent[v]) pts.push({ x: cellX(v % GW + ixMin), y: cellY(Math.floor(v / GW) + iyMin) });
-            pts.reverse();
-            const clear = (p, q) => { const n = Math.ceil(Math.hypot(q.x - p.x, q.y - p.y) / (cell / 2)); for (let i = 1; i < n; i++) if (blocked[idx(Math.round((p.x + (q.x - p.x) * i / n - startX) / cell), Math.round((p.y + (q.y - p.y) * i / n - startY) / cell))]) return false; return true; };
-            // pull the path tight; the short first leg keeps the current heading
-            const wps = [pts[0], { x: startX + hx * cell * 3, y: startY + hy * cell * 3 }];
-            if (!clear(pts[0], wps[1])) wps.pop();
-            for (let i = 0; i < pts.length - 1;) { const from = wps[wps.length - 1]; let j = pts.length - 1; while (j > i + 1 && !clear(from, pts[j])) j--; wps.push(pts[j]); i = j; }
-            return wps.length >= 2 ? wps : null;
+            convoyDetours = found;
         }
 
         // ---- convoy setup and control ----
@@ -7616,18 +7609,18 @@
             // the route starts straight behind the rear trucks; trucks sit on it at their column's distance from that start
             const rearX = Math.min(...convoyTrucks.map(t => t.x)), frontX = Math.max(...convoyTrucks.map(t => t.x));
             const x0 = rearX - 10 * M2PX;
-            const route = buildRoute(NW.MAIN.map((q, i) => ({ x: i ? q[0] * M2PX : x0, y: q[1] * M2PX })), CONVOY_TURN_RADIUS_M * M2PX);
-            convoyTrucks.forEach(t => { t.route = route; t.s = t.x - x0; t.off = t.y; }); // y was -9 or +9 m: the offset from the center line
+            const route = buildRoute(NW.MAIN.map((q, i) => ({ x: i ? q[0] * M2PX : x0, y: q[1] * M2PX })), 30 * M2PX);   // same corner radius as the dirt road
+            convoyPath = []; for (let d = 0; d <= route.total; d += 3 * M2PX) convoyPath.push(Object.assign({ s: d }, routePoint(route, d)));
+            convoyRects = null; convoyDetours = []; convoyStubborn = []; convoyStall = 0;
+            convoyTrucks.forEach(t => { t.route = route; t.s = t.x - x0; t.off = t.y; t.shift = 0; t.slant = 0; }); // y was -9 or +9 m: the offset from the center line
             placeConvoyTrucks();
         }
 
         function placeConvoyTrucks() {
             for (const t of convoyTrucks) {
                 if (t.destroyed || !t.route) continue;
-                const p = routePoint(t.route, t.s), n = p.angle + Math.PI / 2;
-                t.x = p.x + Math.cos(n) * t.off + (t.pdx || 0);
-                t.y = p.y + Math.sin(n) * t.off + (t.pdy || 0);
-                t.angle = p.angle;
+                const p = truckPose(t, t.s);
+                t.x = p.x; t.y = p.y; t.angle = p.angle;
             }
         }
 
@@ -7638,48 +7631,24 @@
             return best;
         }
 
-        // Plan a new route for every truck riding `route`, starting from its front truck, and switch them over to it
-        function replanGroup(route, includeTanks) {
-            const front = frontOfGroup(route);
-            const cp = convoyTargetIdx >= 0 ? checkpoints[convoyTargetIdx] : null;
-            if (!front || !cp) return false;
-            const prefix = routePrefix(route, front.s);
-            const end = routePoint(prefix, prefix.total);
-            const rects = getStaticObstacleRects().concat(getDynamicObstacleRects(includeTanks));
-            // try with full clearance first; if there is no way through, accept a little less room rather than not moving
-            let wps = null;
-            for (const frac of [1, 0.85, CONVOY_MIN_CLEARANCE_FRAC]) {
-                wps = planConvoyRoute(end.x, end.y, end.angle, cp, rects.map(r => Object.assign({}, r, { clearance: r.clearance * frac, soft: (r.soft || r.clearance) * frac })));
-                if (wps) break;
-            }
-            if (!wps) return false;
-            const tail = buildRoute(wps, CONVOY_TURN_RADIUS_M * M2PX);
-            const newRoute = appendRoute(prefix, tail);
-            convoyTrucks.forEach(t => { if (t.route === route) t.route = newRoute; });
-            return true;
-        }
-
         function convoyOnPointCaptured(idx) {
             convoyTargetIdx = idx;
             convoyMoving = true;
             convoyArrived = false;
-            // plan the route to the captured point (houses only: tanks move, so they are dealt with when they get in the way)
-            const mainRoutes = new Set(convoyTrucks.filter(t => !t.destroyed && t.state !== 'backup').map(t => t.route));
-            
         }
 
         // Is a tank in the convoy's way? (looks along the route ahead of this truck, as wide as the two rows plus clearance)
         function tankInTheWay(lead, aheadM) {
-            const tanks = allOtherTanks().concat([playerTank], tankWrecks, convoyTrucks.filter(k => k.destroyed));
-            if (!tanks.length) return false;
+            const tanks = allOtherTanks().concat([playerTank]).filter(t => t && !t.dead);
+            if (!tanks.length) return null;
             const { hl } = truckHalfSize();
             const halfWidth = CONVOY_LANE_Y_M * M2PX + (3.1 + 6) * OLD_M2PX;
             for (let d = hl; d <= hl + aheadM * M2PX; d += 4 * M2PX) {
-                const p = routePoint(lead.route, lead.s + d);
-                const rect = { x: p.x, y: p.y, hw: 2.5 * M2PX, hh: halfWidth, angle: p.angle };
-                for (const t of tanks) if (obbPushOut(rect, { x: t.x, y: t.y, hw: t.destroyed ? truckHitHL() : hullHW(t.spec), hh: t.destroyed ? truckHitHW() : hullHH(t.spec), angle: t.angle || 0 })) return true;
+                const p = routePoint(lead.route, lead.s + d), side = shiftAt(lead.s + d);
+                const rect = { x: p.x - Math.sin(p.angle) * side, y: p.y + Math.cos(p.angle) * side, hw: 2.5 * M2PX, hh: halfWidth, angle: p.angle };
+                for (const t of tanks) if (obbPushOut(rect, { x: t.x, y: t.y, hw: t.destroyed ? truckHitHL() : hullHW(t.spec), hh: t.destroyed ? truckHitHW() : hullHH(t.spec), angle: t.angle || 0 })) return t;
             }
-            return false;
+            return null;
         }
 
         function approachSpeed(t, target, dt) {
@@ -7691,10 +7660,10 @@
         // The truck or tank wreck that driving to route distance s would run (further) into, or null.
         // Moves that don't deepen an overlap are always allowed, so trucks that are already touching can still pull apart.
         function convoyBlocker(t, s) {
-            const p = routePoint(t.route, s), n = p.angle + Math.PI / 2;
+            const p = truckPose(t, s);
             const hw = truckHitHL(), hh = truckHitHW();
             const now = obbPieces({ x: t.x, y: t.y, hw, hh, angle: t.angle || 0 });
-            const next = obbPieces({ x: p.x + Math.cos(n) * t.off + (t.pdx || 0), y: p.y + Math.sin(n) * t.off + (t.pdy || 0), hw, hh, angle: p.angle });
+            const next = obbPieces({ x: p.x, y: p.y, hw, hh, angle: p.angle });
             const deeper = other => { const b = piecesPushOut(next, other); if (!b) return false; const a = piecesPushOut(now, other); return b.depth > (a ? a.depth : 0) + 0.0001; };
             for (const k of convoyTrucks) {
                 if (k === t || Math.abs(k.x - t.x) > hw * 3 || Math.abs(k.y - t.y) > hw * 3) continue;
@@ -7746,14 +7715,15 @@
             const stopDist = 28; // meters ahead to watch for tanks
             let blockedMain = false;
             const blockedRoutes = new Set();
+            let stopper = null;
             for (const l of leads) {
-                if (wantsToDrive && tankInTheWay(l, stopDist)) { blockedRoutes.add(l.route); if (!l.detached) blockedMain = true; }
+                const tank = wantsToDrive && tankInTheWay(l, stopDist);
+                if (tank) { stopper = tank; blockedRoutes.add(l.route); if (!l.detached) blockedMain = true; }
             }
-            // blocked: wait, and plan a way around (at most every couple of seconds)
-            if (blockedRoutes.size && convoyReplanCooldown <= 0) {
-                blockedRoutes.forEach(r => { const f = frontOfGroup(r); if (replanGroup(r, true)) return; f.noWay = (f.noWay || 0) + 1; if (f.noWay > 2) { f.noWay = 0; backUpAndReroute(f); } });
-                convoyReplanCooldown = CONVOY_REPLAN_COOLDOWN_S;
-            }
+            // a live tank that stays put for 8 s is treated like a wreck and driven round
+            convoyStall = stopper ? convoyStall + dt : 0;
+            if (convoyStall > 8) { convoyStubborn.push({ tank: stopper, x: stopper.x, y: stopper.y }); convoyStall = 0; convoyDetourT = 0; }
+            updateDetours(dt, wantsToDrive);
 
             for (let i = convoyTrucks.length - 1; i >= 0; i--) { // front trucks first
                 const t = convoyTrucks[i];
@@ -7766,16 +7736,11 @@
                     if (t.speed < 0) t.backupLeft -= -t.speed * dt; // only distance actually driven backward counts
                     if (t.backupLeft <= 0) {
                         t.state = 'follow'; t.speed = 0;
-                        if (t.detached && t.isLead) { // first truck behind a wreck: find a way around it for itself and the trucks behind
-                            if (!replanGroup(t.route, true)) t.waitForRoute = true;
-                        }
                     }
                     }
                 } else if (t.isLead) {
                     // lead truck: drive along the route, unless it is blocked or the convoy has arrived
                     let vTarget = wantsToDrive && !(t.detached ? blockedRoutes.has(t.route) : blockedMain) ? vMax : 0;
-                    if (t.waitForRoute && convoyReplanCooldown <= 0) { if (replanGroup(t.route, true)) t.waitForRoute = false; }
-                    if (t.waitForRoute) vTarget = 0;
                     if (t.s >= t.route.total) vTarget = 0; // end of the route
                     approachSpeed(t, vTarget * turnBleed(t), dt);
                 } else {
@@ -7792,6 +7757,7 @@
                 if (t.speed !== 0) {
                     const hit = convoyBlocker(t, t.s + t.speed * dt);
                     if (!hit) {
+                        const next = truckPose(t, t.s + t.speed * dt); t.shift = next.shift; t.slant = next.slant;
                         t.s += t.speed * dt; t.backBlockedT = 0;
                         if (t.s > (t.stuckS || 0) + M2PX) t.stuckT = 0; // only real progress counts, not creeping up to the obstacle
                     }
@@ -7809,10 +7775,8 @@
                     }
                 }
                 // keep this truck's position current, so the trucks checked after it see where it is now
-                const p = routePoint(t.route, t.s), n = p.angle + Math.PI / 2;
-                t.x = p.x + Math.cos(n) * t.off + (t.pdx || 0);
-                t.y = p.y + Math.sin(n) * t.off + (t.pdy || 0);
-                t.angle = p.angle;
+                const p = truckPose(t, t.s);
+                t.x = p.x; t.y = p.y; t.angle = p.angle;
             }
             placeConvoyTrucks();
         }
@@ -10632,8 +10596,9 @@
             });
 
             // Convoy trucks
-            ctx.fillStyle = '#d6a95a';
-            convoyTrucks.forEach(t => { if (t.visible !== false) ctx.fillRect(tx(t.x) - 2.5 * dotScale, ty(t.y) - 1.75 * dotScale, 5 * dotScale, 3.5 * dotScale); });
+            // squares in your team colour when you escort them, the enemy colour when you defend; wrecks are grey
+            const truckColor = currentMissionType === 'escort' ? UNIT.team : UNIT.enemy;
+            convoyTrucks.forEach(t => { if (t.visible === false) return; ctx.fillStyle = t.destroyed ? '#6b7280' : truckColor; ctx.fillRect(tx(t.x) - 2.5 * dotScale, ty(t.y) - 2.5 * dotScale, 5 * dotScale, 5 * dotScale); });
 
             // Tanks: simple round dots (red = enemies, blue = teammates, green = platoonmates, orange = player drawn last)
             const dot = (t, color, radius) => {
